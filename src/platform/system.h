@@ -43,6 +43,9 @@
 #endif
 
 #else  // Assume Windows
+#ifndef NOMINMAX
+#define NOMINMAX  // keep std::min and std::max usable after windows.h
+#endif
 #include <windows.h>
 #include <io.h>
 #endif

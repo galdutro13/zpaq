@@ -1,5 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/config.h"
+#include "common/decimal.h"
+#include <bit>
 #include <ctype.h>
 #include <vector>
 
@@ -7,29 +9,16 @@ namespace libzpaq {
 
 // Convert non-negative decimal number x to string of at least n digits
 std::string itos(int64_t x, int n) {
-  assert(x>=0);
-  assert(n>=0);
-  std::string r;
-  for (; x || n>0; x/=10, --n) r=std::string(1, '0'+x%10)+r;
-  return r;
+  return zpaq_detail::decimal(x, n);
 }
 
-// floor(log2(x)) + 1 = number of bits excluding leading zeros (0..32)
+// Both operations return zero for zero, as required by the method parser.
 int lg(unsigned x) {
-  unsigned r=0;
-  if (x>=65536) r=16, x>>=16;
-  if (x>=256) r+=8, x>>=8;
-  if (x>=16) r+=4, x>>=4;
-  assert(x>=0 && x<16);
-  return
-    "\x00\x01\x02\x02\x03\x03\x03\x03\x04\x04\x04\x04\x04\x04\x04\x04"[x]+r;
+  return std::bit_width(x);
 }
 
-// return number of 1 bits in x
 int nbits(unsigned x) {
-  int r;
-  for (r=0; x; x>>=1) r+=x&1;
-  return r;
+  return std::popcount(x);
 }
 
 // Generate a config file from the method argument with syntax:
@@ -544,7 +533,7 @@ std::string makeConfig(const char* method, int args[]) {
       // special contexts
       hcomp+="d= "+itos(ncomp)+" *d=0\n";
       if (v[2]>1 && v[2]<=255) {  // periodic context
-        if (lg(v[2])!=lg(v[2]-1))
+        if (std::has_single_bit(unsigned(v[2])))
           hcomp+="a=c a&= "+itos(v[2]-1)+" hashd\n";
         else
           hcomp+="a=c a%= "+itos(v[2])+" hashd\n";

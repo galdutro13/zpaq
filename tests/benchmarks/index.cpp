@@ -1,8 +1,10 @@
 // Benchmark the private parser in its own translation unit. Do not link reader.o.
 #include "archive/reader.cpp"
 #include "archive/journal.h"
+#include <algorithm>
 #include <chrono>
 #include <numeric>
+#include <random>
 
 #ifdef ZPAQ_COUNT_NEW
 // This single-threaded diagnostic is built and run separately from the timer.
@@ -23,7 +25,7 @@ void libzpaq::error(const char* message) { throw std::runtime_error(message); }
 using namespace zpaq;
 
 int main(int argc, char** argv) {
-  if (argc != 4) return 2;
+  if (argc != 4 && argc != 5) return 2;
   const unsigned count = std::stoul(argv[1]);
   const unsigned width = std::stoul(argv[2]);
   if (!count || !width) return 2;
@@ -35,10 +37,27 @@ int main(int argc, char** argv) {
   entry.attr = 'u' + (0644 << 8);
   vector<unsigned> ids(width);
   std::iota(ids.begin(), ids.end(), 1);
+  vector<unsigned> order(count);
+  std::iota(order.begin(), order.end(), 0);
+  const string layout = argc == 5 ? argv[4] : "sorted";
+  if (layout == "renamed")  // Two lexicographically ordered prefixes exchanged.
+    std::rotate(order.begin(), order.begin() + count/2, order.end());
+  else if (layout == "reverse")
+    std::reverse(order.begin(), order.end());
+  else if (layout == "shuffled")
+    std::shuffle(order.begin(), order.end(), std::mt19937(715));
+  else if (layout != "sorted") return 2;
   StringBuffer contents;
-  for (unsigned i = 0; i < count; ++i)
+  for (unsigned i : order)
     appendEntry(contents, "dir/file" + itos(i, 8), entry, ids);
 
+#ifdef ZPAQ_COUNT_NEW
+  // Hash the actual input separately from both the timer and the allocator.
+  libzpaq::SHA1 hash;
+  hash.write(contents.c_str(), contents.size());
+  const char* digest = hash.result();
+  for (int i = 0; i < 20; ++i) printf("%02x", unsigned(libzpaq::U8(digest[i])));
+#endif
   // Keep data generation, pre-existing entries and validation outside the timer.
   for (int pass = 0; pass < 4; ++pass) {
     ArchiveState state;
@@ -62,7 +81,7 @@ int main(int argc, char** argv) {
 #endif
     readIndex(options, state, contents, date, false, files);
 #ifdef ZPAQ_COUNT_NEW
-    if (pass == 3) printf("%zu %zu\n", calls, requested);
+    if (pass == 3) printf(" %zu %zu\n", calls, requested);
 #else
     const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start);
     if (pass == 3) printf("%lld\n", static_cast<long long>(ns.count()));

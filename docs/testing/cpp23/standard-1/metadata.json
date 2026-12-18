@@ -1,0 +1,516 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5",
+  "model": "Mac17,3",
+  "cores": 10,
+  "ram": "34359738368",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "flags": "-O3 -march=native -Dunix -DNOJIT -pthread",
+  "locale": "C",
+  "timezone": "UTC",
+  "load": [
+    4.71728515625,
+    3.935546875,
+    3.78759765625
+  ],
+  "power": "Now drawing from 'Battery Power'",
+  "python": "3.13.13",
+  "revision": "855cd22c45735d4ce3144ad4dc1237791a074282",
+  "reference": "855cd22c45735d4ce3144ad4dc1237791a074282",
+  "seed": 715,
+  "harness": {
+    "assess.py": "a363161c0c08ba173f12583cf92e42c677ac369f3f7bee603f5cc41c67d18995",
+    "build.py": "3c98b3ce2b0ef2eac66af172275a090c8742722092e180f7101e371c1bdd51e8",
+    "campaign.py": "875622c9c09d5883005134152d6a2214f6d80926b97223f7cd3e5570491be773",
+    "compare.py": "2a8c3fcfe67acec278363ae15d2c4ceb5e95fcf5d55de92f7bf93cca3764e22d",
+    "index.cpp": "ae075e6ee65dede79a185dfa75cd657219da95ac51787feb8462101defc7fa1d",
+    "results.py": "fce17b64bf14c7e894ee654c74d89a31500ad60e9d9265215506285226266c47",
+    "workloads.py": "7a806f01f8a963c2c3d89d766dc79534e05416a887c570b6843440d9a01915ae",
+    "normalization.py": "8c7e44c7567cbcbe6bd56fdb8b4569c7a6e549a6f40cf922882cd3d6f0bc075a"
+  },
+  "comparison": "standard",
+  "mode": "full",
+  "part": "all",
+  "cases": {
+    "create-00-t1": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m00",
+        "-fragment",
+        "4",
+        "-t1",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "extract-00-t1": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t1",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "b228f46fb715dced7e30eeda82698797f731cc103eabb723d13a1e328747d8c4",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "create-00-t3": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m00",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "extract-00-t3": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t3",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "b228f46fb715dced7e30eeda82698797f731cc103eabb723d13a1e328747d8c4",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "create-10-t1": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t1",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "extract-10-t1": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t1",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "5e59959914684f2bb8cd1a2eb83ab662ac069136d73845172fe24779475407ee",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "create-10-t3": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "extract-10-t3": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t3",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "5e59959914684f2bb8cd1a2eb83ab662ac069136d73845172fe24779475407ee",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "update": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-03",
+        "-s1"
+      ],
+      "input_bytes": 2228224,
+      "archive": "f4ff73d5f85c125b0782c7dec667efbe50b120d2d0ba96a14b7dc6b172600170",
+      "tree": "3614e4820862f1886ba8834e9bcb696b42c236f6aa655f52cbfc0c33d663d78d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "unchanged": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-04",
+        "-s1"
+      ],
+      "input_bytes": 0,
+      "archive": "fe8d72370ea3e9d1805ff8fd3381890c9bdde572836c8407f0264443a5f7d91a",
+      "tree": "3614e4820862f1886ba8834e9bcb696b42c236f6aa655f52cbfc0c33d663d78d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "list-latest": {
+      "command": [
+        "l",
+        "arc",
+        "-s-1",
+        "-t1",
+        "-until",
+        "2020-01-05"
+      ],
+      "input_bytes": 0,
+      "archive": "b7789aeb286fb0fc506ee93d8bf0baba5524da35e4d0b967065116d59120a07d",
+      "tree": "d924718b332545587b8fa88cc0603c65b7e780650697eb7eb509ea4062e4ce1d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "list-all": {
+      "command": [
+        "l",
+        "arc",
+        "-s-1",
+        "-all",
+        "2",
+        "-t1",
+        "-until",
+        "2020-01-05"
+      ],
+      "input_bytes": 0,
+      "archive": "b7789aeb286fb0fc506ee93d8bf0baba5524da35e4d0b967065116d59120a07d",
+      "tree": "d924718b332545587b8fa88cc0603c65b7e780650697eb7eb509ea4062e4ce1d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "structured-10-t1": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t1",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 7360000,
+      "archive": null,
+      "tree": "d0285928210b6ff1fa92796095639cfba88bea91a3c996d60905fd77e25c88db",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-50000x1": {
+      "command": [
+        "50000",
+        "1",
+        "0",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        },
+        "B": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        }
+      },
+      "index_sha1": "7c276c4780783122ad0c89cec7f8505761228ed1",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-50000x1": {
+      "command": [
+        "50000",
+        "1",
+        "1",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        }
+      },
+      "index_sha1": "7c276c4780783122ad0c89cec7f8505761228ed1",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-50000x64": {
+      "command": [
+        "50000",
+        "64",
+        "0",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 100000,
+          "requested_bytes": 18400000
+        },
+        "B": {
+          "calls": 100000,
+          "requested_bytes": 18400000
+        }
+      },
+      "index_sha1": "2f84a4616ee6b7bd9bc8b0f1e7e3a59465dec68d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-50000x64": {
+      "command": [
+        "50000",
+        "64",
+        "1",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 12800000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 12800000
+        }
+      },
+      "index_sha1": "2f84a4616ee6b7bd9bc8b0f1e7e3a59465dec68d",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-5000x1024": {
+      "command": [
+        "5000",
+        "1024",
+        "0",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 10000,
+          "requested_bytes": 21040000
+        },
+        "B": {
+          "calls": 10000,
+          "requested_bytes": 21040000
+        }
+      },
+      "index_sha1": "10c9bc368da792e407900bdaa1ca2adf887e12dd",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-5000x1024": {
+      "command": [
+        "5000",
+        "1024",
+        "1",
+        "sorted"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 5000,
+          "requested_bytes": 20480000
+        },
+        "B": {
+          "calls": 5000,
+          "requested_bytes": 20480000
+        }
+      },
+      "index_sha1": "10c9bc368da792e407900bdaa1ca2adf887e12dd",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-50000x1-renamed": {
+      "command": [
+        "50000",
+        "1",
+        "0",
+        "renamed"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        },
+        "B": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        }
+      },
+      "index_sha1": "47375d2f8ca6fe96cb4e78fff8e3afefc4e1d9bb",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-50000x1-renamed": {
+      "command": [
+        "50000",
+        "1",
+        "1",
+        "renamed"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        }
+      },
+      "index_sha1": "47375d2f8ca6fe96cb4e78fff8e3afefc4e1d9bb",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-50000x1-reverse": {
+      "command": [
+        "50000",
+        "1",
+        "0",
+        "reverse"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        },
+        "B": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        }
+      },
+      "index_sha1": "09356ae8e5858f9ea8f2cbea029769f491b7357f",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-50000x1-reverse": {
+      "command": [
+        "50000",
+        "1",
+        "1",
+        "reverse"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        }
+      },
+      "index_sha1": "09356ae8e5858f9ea8f2cbea029769f491b7357f",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "insert-50000x1-shuffled": {
+      "command": [
+        "50000",
+        "1",
+        "0",
+        "shuffled"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        },
+        "B": {
+          "calls": 100000,
+          "requested_bytes": 5800000
+        }
+      },
+      "index_sha1": "db1a41f09c754d0f2a0a19fe6268eda65aa1c022",
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "replace-50000x1-shuffled": {
+      "command": [
+        "50000",
+        "1",
+        "1",
+        "shuffled"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        }
+      },
+      "index_sha1": "db1a41f09c754d0f2a0a19fe6268eda65aa1c022",
+      "power_after": "Now drawing from 'Battery Power'"
+    }
+  },
+  "utc": "20261218-204718",
+  "cli_pairs": 8,
+  "A": {
+    "variant": "A",
+    "standard": "c++14",
+    "cplusplus": "201402L",
+    "libcxx": "220106",
+    "source_sha256": "67306b791719d067d9e4fc31194e3feacf16c91e140381da05971e665c0ccb1d",
+    "cli_sha256": "f2c0a34b9f0168f1b949c56d38d63c1f71e98feb7d519960be09743d03af5982",
+    "index_sha256": "77085047f5838cf0067d5e6f99e5d6ef43bd6c28b92f08ebd645c7ac408a1862",
+    "counter_sha256": "e24b24ca72fc52d244adb54a2dd1d671b313484754536cd64a36bde974bb0b4b"
+  },
+  "B": {
+    "variant": "B",
+    "standard": "c++23",
+    "cplusplus": "202302L",
+    "libcxx": "220106",
+    "source_sha256": "67306b791719d067d9e4fc31194e3feacf16c91e140381da05971e665c0ccb1d",
+    "cli_sha256": "2aad6910a9c35308b2eedc447c798b5f2b4ef9a8124e549ff00fc12ddd74d9f2",
+    "index_sha256": "2fc9fb6c30aebb34470e30d5adb6ec9859bb828547edee8a48283dd532da79d6",
+    "counter_sha256": "c3fd202c86a1dbd9f2fdf0b78f077e43476ba351d35121e3f5f88d8331e7c1bd"
+  },
+  "final_load": [
+    3.728515625,
+    3.85009765625,
+    3.767578125
+  ],
+  "final_power": "Now drawing from 'Battery Power'"
+}

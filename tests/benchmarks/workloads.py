@@ -95,6 +95,18 @@ def scenarios(root, control, extract_only=False):
         yield ("list-" + name, listing, ["l", "arc", "-s-1", *extra, "-t1", "-until", "2020-01-05"],
                listing / "history.zpaq", None, 0)
 
+    # Frequent variable-length matches exercise bit width calculations in LZ77.
+    structured = root / "structured"
+    data = structured / "data"
+    data.mkdir(parents=True)
+    rows = b"".join(b"%08d   Synthetic test for a compressed record. Value %06d\n"
+                    % (i, rng.randrange(10000)) for i in range(115000))
+    put(data / "records", rows)
+    stamp(data, STAMP, 0o755)
+    prepare(structured, *add("base", 2, "10", 1))
+    yield ("structured-10-t1", structured, add("arc", 2, "10", 1),
+           None, sha(structured / "base.zpaq"), len(rows))
+
 
 def reset(directory, initial):
     archive = directory / "arc.zpaq"

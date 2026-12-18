@@ -1,6 +1,6 @@
 # Testes e validação do ZPAQ
 
-O [relatório de modernização C++14](cpp14/README.md) compara as alterações com a versão modular `519f83c`. Os dados históricos abaixo documentam a refatoração que antecedeu essa etapa. A referência da CLI e do formato continua sendo `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
+O [relatório de migração para C++23](cpp23/README.md) compara a candidata com `855cd22` em C++14 e C++23. O [relatório anterior](cpp14/README.md) usa a versão modular `519f83c`. A referência da CLI e do formato continua sendo `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
 
 ## Reprodução
 
@@ -10,18 +10,21 @@ O [relatório de modernização C++14](cpp14/README.md) compara as alterações 
 | `make check` | Executa as suítes funcionais, os contratos e a compatibilidade. A primeira comparação reconstrói a referência usando o Git local |
 | `make check-characterization` | Seis testes de fluxos completos e referências estáveis |
 | `make check-regression` | Treze testes de regressões históricas, cenários de falha, índices, limites e concorrência |
-| `make check-contract` | Quatro testes da CLI e dois executáveis C++ de contrato, um consumidor público e outro de interfaces internas |
-| `make check-api` | Compila também o consumidor em C++11 com o cabeçalho de `9ab539f` e o executa com a nova biblioteca |
-| `make check-compat` | Três testes diferenciais, incluindo a matriz de leitura cruzada e a atualização alternada |
+| `make check-contract` | Cinco testes da CLI e dois executáveis C++ de contrato, um consumidor público e outro de interfaces internas |
+| `make check-api` | Confere a rejeição de C++20 pelo cabeçalho atual e executa o consumidor C++23 com o cabeçalho de `9ab539f` ligado à nova biblioteca |
+| `make check-compat` | Cinco testes diferenciais, incluindo leitura cruzada, limites de fragmentação, renomeação fora de ordem e atualização alternada |
 | `make coverage-reference` | Executa o teste legado isoladamente e depois toda a suíte aplicável ao código original, incluindo o consumidor público |
 | `make coverage` | Reconstrói o perfil instrumentado do código modular, executa a suíte e verifica os pisos de linhas e ramos |
 | `make check-sanitize` | Roda a mesma suíte com AddressSanitizer e UndefinedBehaviorSanitizer, interrompendo a execução que detectar um erro |
 | `make check-tsan` | Executa a suíte em uma compilação separada com ThreadSanitizer, incluindo cancelamento e extração com várias threads |
-| `make benchmark` | Compara o executável e o leitor de índices com a versão modular em macOS. Grava amostras e resumos em `build/bench` |
+| `make benchmark` | Compara o executável e o leitor de índices com `855cd22` em macOS. Grava amostras e resumos em `build/bench` |
+| `make benchmark-matrix` | Executa os dois controles e duas séries por comparação, verifica a equivalência das condições e gera os três relatórios da migração |
 
-Os testes usam a biblioteca padrão de Python 3.9 ou posterior. O código de produção e os testes internos usam C++14. Os dois consumidores públicos usam C++11. A comparação histórica exige que o objeto do Git esteja presente localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar de compilador ou opções, executar `make clean`. As medições em `build/bench` são preservadas.
+Os testes usam a biblioteca padrão de Python 3.9 ou posterior. O código de produção, os testes internos e os dois consumidores públicos usam C++23. As referências históricas exigem que os objetos do Git estejam presentes localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar de compilador ou opções, executar `make clean`. As medições em `build/bench` são preservadas.
 
 Cada cenário da CLI usa um diretório temporário próprio, sem expansão por shell, e limita cada processo a 90 segundos. A suíte usa senhas de teste. A configuração de referência faz uma extração local dos fontes, sem checkout da árvore de trabalho e sem download. Os [arquivos de referência](../../tests/fixtures/README.md) ficam separados dos resultados gerados. Nenhum alvo do Makefile os atualiza.
+
+A medição atual contabiliza os cabeçalhos de `src/common` uma vez, em um grupo próprio sujeito aos mesmos pisos da aplicação e da biblioteca. A [matriz de desempenho](cpp23/README.md) apresenta separadamente o efeito do padrão C++, das mudanças de implementação e da migração completa.
 
 ## Cobertura da refatoração modular anterior
 

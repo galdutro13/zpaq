@@ -9,10 +9,12 @@ import subprocess
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
-BASE = "519f83ccac5e9fac17032bff8f46070937094e6d"
+BASE = "855cd22c45735d4ce3144ad4dc1237791a074282"
 SOURCES = ("Makefile", "libzpaq.h", "src", "third_party")
-FLAGS = "-std=c++14 -O3 -march=native"
+FLAGS = "-O3 -march=native"
 PLATFORM = "-Dunix -DNOJIT"
+STANDARDS = {"A": "c++14", "B": "c++23", "C": "c++23"}
+COMPARISONS = {"standard": "AB", "code": "BC", "total": "AC"}
 
 
 def sha(path):
@@ -27,20 +29,31 @@ def output(*args):
     return subprocess.check_output(args, cwd=ROOT, text=True).strip()
 
 
+def power_source():
+    return output("pmset", "-g", "batt").splitlines()[0]
+
+
 def environment():
+    harness = [*Path(__file__).parent.glob("*.py"), Path(__file__).with_name("index.cpp"),
+               ROOT / "tests/support/normalization.py"]
     return dict(system=platform.platform(), cpu=output("sysctl", "-n", "machdep.cpu.brand_string"),
                 model=output("sysctl", "-n", "hw.model"),
                 cores=os.cpu_count(), ram=output("sysctl", "-n", "hw.memsize"),
                 compiler=output("clang++", "--version"), flags=FLAGS + " " + PLATFORM + " -pthread",
                 locale=os.environ["LC_ALL"], timezone=os.environ["TZ"],
-                load=os.getloadavg(), power=output("pmset", "-g", "batt").splitlines()[0],
+                load=os.getloadavg(), power=power_source(),
                 python=platform.python_version(), revision=output("git", "rev-parse", "HEAD"),
-                reference=BASE, seed=715)
+                reference=BASE, seed=715, harness={p.name: sha(p) for p in sorted(harness)})
 
 
-def build(folder, control, log):
+def build(folder, variant, log):
     folder.mkdir()
-    if control:
+    standard = STANDARDS[variant]
+    defines = output("clang++", f"-std={standard}", "-dM", "-E", "-x", "c++",
+                     "-include", "version", os.devnull)
+    macros = {line.split()[1]: line.split()[2] for line in defines.splitlines()
+              if line.startswith(("#define _LIBCPP_VERSION ", "#define __cplusplus "))}
+    if variant != "C":
         data = subprocess.check_output(["git", "archive", "--format=zip", BASE, *SOURCES], cwd=ROOT)
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             archive.extractall(folder)
@@ -63,16 +76,17 @@ def build(folder, control, log):
         subprocess.run(cmd, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
     run("make", "-j4", "CXX=clang++", f"CXXFLAGS={FLAGS}", f"PLATFORM_FLAGS={PLATFORM}",
-        "CXXSTD=", "CPPFLAGS=", "LDFLAGS=", "zpaq")
+        f"CXXSTD=-std={standard}", "CPPFLAGS=", "LDFLAGS=", "zpaq")
     obj = folder / "build/release/src"
     for program, extra in (("index-bench", []), ("index-count", ["-DZPAQ_COUNT_NEW"])):
-        run("clang++", *FLAGS.split(), *PLATFORM.split(), "-I.", "-Isrc", "-pthread", *extra,
+        run("clang++", *FLAGS.split(), f"-std={standard}", *PLATFORM.split(), "-I.", "-Isrc", "-pthread", *extra,
             ROOT / "tests/benchmarks/index.cpp", *sorted((obj / "platform").glob("*.o")),
             *(obj / "archive" / (name + ".o") for name in ("journal", "io", "selection")),
             "libzpaq.a", "-o", program)
-    info = dict(source_sha256=digest, cli_sha256=sha(folder / "zpaq"),
+    info = dict(variant=variant, standard=standard, cplusplus=macros["__cplusplus"],
+                libcxx=macros["_LIBCPP_VERSION"], source_sha256=digest, cli_sha256=sha(folder / "zpaq"),
                 index_sha256=sha(folder / "index-bench"), counter_sha256=sha(folder / "index-count"))
-    if not control:
+    if variant == "C":
         patch = subprocess.check_output(["git", "diff", "--no-ext-diff", "--binary", BASE,
                                          "--", *SOURCES], cwd=ROOT)
         info["patch_sha256"] = hashlib.sha256(patch).hexdigest()

@@ -3,20 +3,22 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "platform/encoding.h"
+#include "common/byte_order.h"
+#include <expected>
+#include <span>
+#include <string_view>
 #include <utility>
 
 namespace zpaq {
 
-// Read 4 byte little-endian int and advance s
-static unsigned btoi(const char* &s) {
-  s+=4;
-  return (s[-4]&255)|((s[-3]&255)<<8)|((s[-2]&255)<<16)|((s[-1]&255)<<24);
-}
-
-// Read 8 byte little-endian int and advance s
-static int64_t btol(const char* &s) {
-  uint64_t r=btoi(s);
-  return r+(uint64_t(btoi(s))<<32);
+// The caller validates a complete field or array before consuming it.
+// Journal fields need not be aligned to their integer width.
+template<std::unsigned_integral T>
+static T takeLE(std::span<const char>& bytes) {
+  assert(bytes.size()>=sizeof(T));
+  const T value=zpaq_detail::loadWord<T, std::endian::little>(bytes.data());
+  bytes=bytes.subspan(sizeof(T));
+  return value;
 }
 
 static void readFragmentTable(ArchiveState& state, const StringBuffer& os,
@@ -26,8 +28,8 @@ static void readFragmentTable(ArchiveState& state, const StringBuffer& os,
   if (os.size()%24!=4) error("bad h block size");
   const unsigned n=(os.size()-4)/24;
   if (num<1 || num+n>0xffffffff) error("bad h fragment");
-  const char* s=os.c_str();
-  const unsigned bsize=btoi(s);
+  auto bytes=os.view();
+  const unsigned bsize=takeLE<uint32_t>(bytes);
   state.indexedDataSize+=bsize;
   assert(state.versions.size()>0);
   if (int64_t(state.fragments.size())>num) {
@@ -44,54 +46,90 @@ static void readFragmentTable(ArchiveState& state, const StringBuffer& os,
       state.blocks.back().frags=os.size()/24;
     }
     while (int64_t(state.fragments.size())<=num+i) state.fragments.emplace_back();
-    memcpy(state.fragments[num+i].sha1, s, 20);
-    s+=20;
+    memcpy(state.fragments[num+i].sha1, bytes.data(), 20);
+    bytes=bytes.subspan(20);
     assert(state.blocks.size()>0);
-    unsigned f=btoi(s);
+    const unsigned f=takeLE<uint32_t>(bytes);
     if (f>0x7fffffff) error("fragment too big");
     state.blocks.back().usize+=(state.fragments[num+i].usize=f)+4u;
   }
   data_offset+=bsize;
 }
 
-static void readIndex(const Options& options, ArchiveState& state, const StringBuffer& os,
-                      int64_t fdate, bool renamed, unsigned& fileCount) {
-  assert(state.versions.size()>0);
-  if (fdate>state.versions.back().lastdate) state.versions.back().lastdate=fdate;
-  const char* s=os.c_str();
-  const char* const end=s+os.size();
-  while (s+9<=end) {
-    FileEntry dtr;
-    dtr.date=btol(s);  // date
-    if (dtr.date) ++state.versions.back().updates;
-    else ++state.versions.back().deletes;
-    const int64_t len=strlen(s);
-    if (len>65535) error("filename too long");
-    string fn=s;  // filename renamed
-    if (options.all) fn=append_path(itos(state.versions.size()-1, options.all), fn);
-    const bool issel=isSelected(options, fn.c_str(), renamed);
-    s+=len+1;  // skip filename
-    if (s>end) error("filename too long");
-    if (dtr.date) {
+// Validate skipped records too. Only the first eight attribute bytes are
+// stored, but the entire field belongs to this record.
+static std::expected<void, const char*> readMetadata(std::span<const char>& bytes,
+                                                    FileEntry& entry, bool selected,
+                                                    bool noattributes) {
+  if (bytes.size()<4) return std::unexpected("missing attr");
+  const auto na=takeLE<uint32_t>(bytes);
+  if (na>65535 || na>bytes.size()) return std::unexpected("attr too long");
+  if (!noattributes) {
+    for (unsigned i=0; i<na && i<8; ++i)
+      entry.attr|=int64_t(bytes[i]&255)<<(i*8);
+  }
+  bytes=bytes.subspan(na);
+
+  if (bytes.size()<4) return std::unexpected("missing ptr");
+  const auto count=takeLE<uint32_t>(bytes);
+  if (count>bytes.size()/4) return std::unexpected("ptr list too long");
+  if (selected) {
+    entry.ptr.resize(count);
+    for (auto& id : entry.ptr) id=takeLE<uint32_t>(bytes);
+  }
+  else bytes=bytes.subspan(size_t(count)*4);
+  return {};
+}
+
+void readIndex(const Options& options, ArchiveState& state, const StringBuffer& os,
+               int64_t fdate, bool renamed, unsigned& fileCount) {
+  assert(!state.versions.empty());
+  auto& version=state.versions.back();
+  version.lastdate=std::max(version.lastdate, fdate);
+  auto bytes=os.view();
+  auto last=state.entries.end();
+  enum class Order { unknown, ascending, descending, unordered };
+  auto order=Order::unknown;
+  while (bytes.size()>=9) {
+    FileEntry entry;
+    entry.date=takeLE<uint64_t>(bytes);
+    if (entry.date) ++version.updates;
+    else ++version.deletes;
+
+    // At most 65535 filename bytes followed by a zero inside this block.
+    const std::string_view prefix(bytes.data(), std::min<size_t>(bytes.size(), 65536));
+    const size_t len=prefix.find('\0');
+    if (len==std::string_view::npos) {
+      error("filename too long");
+      return;
+    }
+    string name(prefix.substr(0, len));
+    bytes=bytes.subspan(len+1);
+    if (options.all)
+      name=append_path(itos(state.versions.size()-1, options.all), std::move(name));
+    const bool selected=isSelected(options, name.c_str(), renamed);
+    if (entry.date) {
       ++fileCount;
-      if (s+4>end) error("missing attr");
-      unsigned na=btoi(s);  // attr bytes
-      if (s+na>end || na>65535) error("attr too long");
-      for (unsigned i=0; i<na; ++i, ++s)  // read attr
-        if (i<8) dtr.attr+=int64_t(*s&255)<<(i*8);
-      if (options.noattributes) dtr.attr=0;
-      if (s+4>end) error("missing ptr");
-      unsigned ni=btoi(s);  // ptr list size
-      if (ni>(end-s)/4u) error("ptr list too long");
-      if (issel) dtr.ptr.resize(ni);
-      for (unsigned i=0; i<ni; ++i) {  // read ptr
-        const unsigned j=btoi(s);
-        if (issel) dtr.ptr[i]=j;
+      if (auto result=readMetadata(bytes, entry, selected, options.noattributes); !result) {
+        error(result.error());
+        return;
       }
     }
-    // A later version replaces the previous entry, including deletions.
-    if (issel) state.entries[std::move(fn)]=std::move(dtr);
-  }  // end while more files
+    if (!selected) continue;
+    // A renamed prefix can change key order. Only use an insertion hint
+    // while the selected records in this block follow the same direction.
+    if (order!=Order::unordered && last!=state.entries.end()) {
+      const auto direction=name<last->first ? Order::descending : Order::ascending;
+      if (order==Order::unknown) order=direction;
+      else if (order!=direction) order=Order::unordered;
+      if (order==Order::ascending) ++last;
+      if (order==Order::descending && last!=state.entries.begin()) --last;
+    }
+    if (order==Order::unordered)
+      state.entries.insert_or_assign(std::move(name), std::move(entry));
+    else
+      last=state.entries.insert_or_assign(last, std::move(name), std::move(entry));
+  }
 }
 
 // Read arc up to -date into fragments, entries, versions. Return place to
@@ -130,8 +168,8 @@ int64_t readArchive(const Options& options, ArchiveState& state,
 
   // Scan archive contents
   string lastfile=options.archive; // last named file in streaming format
-  if (lastfile.size()>5 && lastfile.substr(lastfile.size()-5)==".zpaq")
-    lastfile=lastfile.substr(0, lastfile.size()-5); // drop .zpaq
+  if (lastfile.size()>5 && lastfile.ends_with(".zpaq"))
+    lastfile.resize(lastfile.size()-5);
   int64_t block_offset=32*(options.password!=0);  // start of last block of any type
   int64_t data_offset=block_offset;    // start of last block of d fragments
   bool found_data=false;   // exit if nothing found
@@ -167,9 +205,8 @@ int64_t readArchive(const Options& options, ArchiveState& state,
 
           // Test for JIDAC format. Filename is jDC<fdate>[cdhi]<num>
           // and comment ends with " jDC\x01". Skip d (data) blocks.
-          if (comment.s.size()>=4
-              && comment.s.substr(comment.s.size()-4)=="jDC\x01") {
-            if (filename.s.size()!=28 || filename.s.substr(0, 3)!="jDC")
+          if (comment.s.ends_with("jDC\x01")) {
+            if (filename.s.size()!=28 || !filename.s.starts_with("jDC"))
               error("bad journaling block name");
             if (skip) error("mixed journaling and streaming block");
 
@@ -216,8 +253,8 @@ int64_t readArchive(const Options& options, ArchiveState& state,
             if (filename.s[17]=='c') {
               if (os.size()<8) error("c block too small");
               data_offset=in.tell()+1-d.buffered();
-              const char* s=os.c_str();
-              int64_t jmp=btol(s);
+              auto bytes=os.view();
+              const int64_t jmp=takeLE<uint64_t>(bytes);
               if (jmp<0) printf("Incomplete transaction ignored\n");
               if (jmp<0
                   || (options.version<19000000000000LL && int64_t(state.versions.size())>options.version)

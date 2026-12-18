@@ -25,6 +25,12 @@ class CommandLine(ArchiveCase):
             self.assertIn(error, self.call("a", "arc", "f", *options, code=code).stderr)
         self.assertEqual([p.name for p in self.root.iterdir()], ["f"])
 
+    def test_custom_method_diagnostic(self):
+        self.put("f")
+        result = self.call("a", "arc", "f", "-mx0,0c6000", "-t1", "-until", DATE, code=1)
+        # The original conversion of a negative context size produces '/'.
+        self.assertIn(b"Config line 2 at /: expected a number", result.stderr)
+
     def test_aliases_and_extension(self):
         self.put("f")
         self.golden("create", "add", "arc", "f", "-method", "1", "-threads", "1", "-until", DATE)

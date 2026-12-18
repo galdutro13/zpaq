@@ -94,25 +94,22 @@ void decompressThread(ExtractJob& job) {
       }
 
       // Verify fragment checksums if present
-      uint64_t q=0;  // fragment start
+      auto remaining=out.view();
       libzpaq::SHA1 sha1;
       assert(b.extracted==0);
       for (unsigned j=b.start; j<b.start+b.size; ++j) {
         assert(j>0 && j<job.state.fragments.size());
-        assert(job.state.fragments[j].usize>=0);
-        assert(job.state.fragments[j].usize<=0x7fffffff);
-        if (q+job.state.fragments[j].usize>out.size())
-          error("Incomplete decompression");
-        char sha1result[20];
-        sha1.write(out.c_str()+q, job.state.fragments[j].usize);
-        memcpy(sha1result, sha1.result(), 20);
-        q+=job.state.fragments[j].usize;
-        if (memcmp(sha1result, job.state.fragments[j].sha1, 20)) {
+        const auto& fragment=job.state.fragments[j];
+        const size_t size=fragment.usize;
+        if (size>remaining.size()) error("Incomplete decompression");
+        sha1.write(remaining.data(), size);
+        remaining=remaining.subspan(size);
+        if (memcmp(sha1.result(), fragment.sha1, sizeof(fragment.sha1))) {
           {
             std::lock_guard<std::mutex> guard(job.mutex);
             fflush(stdout);
             fprintf(stderr, "Job %d: fragment %u size %d checksum failed\n",
-                   jobNumber, j, job.state.fragments[j].usize);
+                   jobNumber, j, fragment.usize);
           }
           error("bad checksum");
         }

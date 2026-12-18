@@ -5,6 +5,8 @@
 // The Salsa20/8 code for Scrypt is by D. Bernstein and is public domain.
 
 #include "libzpaq.h"
+#include "common/byte_order.h"
+#include <bit>
 #include <stdio.h>
 #ifndef unix
 #include <windows.h>
@@ -25,20 +27,6 @@ namespace libzpaq {
 // Extract byte n of x
 static inline unsigned byte(unsigned x, unsigned n) {return (x>>(8*n))&255;}
 
-// x = y[0..3] MSB first
-static inline void LOAD32H(U32& x, const char* y) {
-  const unsigned char* u=(const unsigned char*)y;
-  x=u[0]<<24|u[1]<<16|u[2]<<8|u[3];
-}
-
-// y[0..3] = x MSB first
-static inline void STORE32H(U32& x, unsigned char* y) {
-  y[0]=x>>24;
-  y[1]=x>>16;
-  y[2]=x>>8;
-  y[3]=x;
-}
-
 #define setup_mix(temp) \
   ((Te4_3[byte(temp, 2)]) ^ (Te4_2[byte(temp, 1)]) ^ \
    (Te4_1[byte(temp, 0)]) ^ (Te4_0[byte(temp, 3)]))
@@ -51,8 +39,8 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
   // Initialize IV (default 0)
   iv0=iv1=0;
   if (iv) {
-    LOAD32H(iv0, iv);
-    LOAD32H(iv1, iv+4);
+    iv0=zpaq_detail::loadBE32(iv);
+    iv1=zpaq_detail::loadBE32(iv+4);
   }
 
   // Initialize encryption tables
@@ -95,10 +83,10 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
     0x10000000UL, 0x20000000UL, 0x40000000UL, 0x80000000UL,
     0x1B000000UL, 0x36000000UL};  // round constants
 
-  LOAD32H(rk[0], key   );
-  LOAD32H(rk[1], key +  4);
-  LOAD32H(rk[2], key +  8);
-  LOAD32H(rk[3], key + 12);
+  rk[0]=zpaq_detail::loadBE32(key);
+  rk[1]=zpaq_detail::loadBE32(key +  4);
+  rk[2]=zpaq_detail::loadBE32(key +  8);
+  rk[3]=zpaq_detail::loadBE32(key + 12);
   if (keylen == 16) {
     for (;;) {
       temp  = rk[3];
@@ -113,8 +101,8 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
     }
   }
   else if (keylen == 24) {
-    LOAD32H(rk[4], key + 16);
-    LOAD32H(rk[5], key + 20);
+    rk[4]=zpaq_detail::loadBE32(key + 16);
+    rk[5]=zpaq_detail::loadBE32(key + 20);
     for (;;) {
       temp = rk[5];
       rk[ 6] = rk[ 0] ^ setup_mix(temp) ^ rcon[i];
@@ -130,10 +118,10 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
     }
   }
   else if (keylen == 32) {
-    LOAD32H(rk[4], key + 16);
-    LOAD32H(rk[5], key + 20);
-    LOAD32H(rk[6], key + 24);
-    LOAD32H(rk[7], key + 28);
+    rk[4]=zpaq_detail::loadBE32(key + 16);
+    rk[5]=zpaq_detail::loadBE32(key + 20);
+    rk[6]=zpaq_detail::loadBE32(key + 24);
+    rk[7]=zpaq_detail::loadBE32(key + 28);
     for (;;) {
       temp = rk[7];
       rk[ 8] = rk[ 0] ^ setup_mix(temp) ^ rcon[i];
@@ -144,7 +132,7 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
         break;
       }
       temp = rk[11];
-      rk[12] = rk[ 4] ^ setup_mix(temp<<24|temp>>8);
+      rk[12] = rk[ 4] ^ setup_mix(std::rotr(temp, 8));
       rk[13] = rk[ 5] ^ rk[12];
       rk[14] = rk[ 6] ^ rk[13];
       rk[15] = rk[ 7] ^ rk[14];
@@ -226,28 +214,28 @@ void AES_CTR::encrypt(U32 s0, U32 s1, U32 s2, U32 s3, unsigned char* ct) {
     (Te4_1[byte(t2, 1)]) ^
     (Te4_0[byte(t3, 0)]) ^
     rk[0];
-  STORE32H(s0, ct);
+  zpaq_detail::storeBE32(s0, ct);
   s1 =
     (Te4_3[byte(t1, 3)]) ^
     (Te4_2[byte(t2, 2)]) ^
     (Te4_1[byte(t3, 1)]) ^
     (Te4_0[byte(t0, 0)]) ^
     rk[1];
-  STORE32H(s1, ct+4);
+  zpaq_detail::storeBE32(s1, ct+4);
   s2 =
     (Te4_3[byte(t2, 3)]) ^
     (Te4_2[byte(t3, 2)]) ^
     (Te4_1[byte(t0, 1)]) ^
     (Te4_0[byte(t1, 0)]) ^
     rk[2];
-  STORE32H(s2, ct+8);
+  zpaq_detail::storeBE32(s2, ct+8);
   s3 =
     (Te4_3[byte(t3, 3)]) ^
     (Te4_2[byte(t0, 2)]) ^
     (Te4_1[byte(t1, 1)]) ^
     (Te4_0[byte(t2, 0)]) ^
     rk[3];
-  STORE32H(s3, ct+12);
+  zpaq_detail::storeBE32(s3, ct+12);
 }
 
 // Encrypt or decrypt slice buf[0..n-1] at offset by XOR with AES(i) where
@@ -303,24 +291,22 @@ static void salsa8(U32* b) {
   unsigned x[16]={0};
   memcpy(x, b, 64);
   for (int i=0; i<4; ++i) {
-    #define R(a,b) (((a)<<(b))+((a)>>(32-b)))
-    x[ 4] ^= R(x[ 0]+x[12], 7);  x[ 8] ^= R(x[ 4]+x[ 0], 9);
-    x[12] ^= R(x[ 8]+x[ 4],13);  x[ 0] ^= R(x[12]+x[ 8],18);
-    x[ 9] ^= R(x[ 5]+x[ 1], 7);  x[13] ^= R(x[ 9]+x[ 5], 9);
-    x[ 1] ^= R(x[13]+x[ 9],13);  x[ 5] ^= R(x[ 1]+x[13],18);
-    x[14] ^= R(x[10]+x[ 6], 7);  x[ 2] ^= R(x[14]+x[10], 9);
-    x[ 6] ^= R(x[ 2]+x[14],13);  x[10] ^= R(x[ 6]+x[ 2],18);
-    x[ 3] ^= R(x[15]+x[11], 7);  x[ 7] ^= R(x[ 3]+x[15], 9);
-    x[11] ^= R(x[ 7]+x[ 3],13);  x[15] ^= R(x[11]+x[ 7],18);
-    x[ 1] ^= R(x[ 0]+x[ 3], 7);  x[ 2] ^= R(x[ 1]+x[ 0], 9);
-    x[ 3] ^= R(x[ 2]+x[ 1],13);  x[ 0] ^= R(x[ 3]+x[ 2],18);
-    x[ 6] ^= R(x[ 5]+x[ 4], 7);  x[ 7] ^= R(x[ 6]+x[ 5], 9);
-    x[ 4] ^= R(x[ 7]+x[ 6],13);  x[ 5] ^= R(x[ 4]+x[ 7],18);
-    x[11] ^= R(x[10]+x[ 9], 7);  x[ 8] ^= R(x[11]+x[10], 9);
-    x[ 9] ^= R(x[ 8]+x[11],13);  x[10] ^= R(x[ 9]+x[ 8],18);
-    x[12] ^= R(x[15]+x[14], 7);  x[13] ^= R(x[12]+x[15], 9);
-    x[14] ^= R(x[13]+x[12],13);  x[15] ^= R(x[14]+x[13],18);
-    #undef R
+    x[ 4] ^= std::rotl(x[ 0]+x[12], 7);  x[ 8] ^= std::rotl(x[ 4]+x[ 0], 9);
+    x[12] ^= std::rotl(x[ 8]+x[ 4],13);  x[ 0] ^= std::rotl(x[12]+x[ 8],18);
+    x[ 9] ^= std::rotl(x[ 5]+x[ 1], 7);  x[13] ^= std::rotl(x[ 9]+x[ 5], 9);
+    x[ 1] ^= std::rotl(x[13]+x[ 9],13);  x[ 5] ^= std::rotl(x[ 1]+x[13],18);
+    x[14] ^= std::rotl(x[10]+x[ 6], 7);  x[ 2] ^= std::rotl(x[14]+x[10], 9);
+    x[ 6] ^= std::rotl(x[ 2]+x[14],13);  x[10] ^= std::rotl(x[ 6]+x[ 2],18);
+    x[ 3] ^= std::rotl(x[15]+x[11], 7);  x[ 7] ^= std::rotl(x[ 3]+x[15], 9);
+    x[11] ^= std::rotl(x[ 7]+x[ 3],13);  x[15] ^= std::rotl(x[11]+x[ 7],18);
+    x[ 1] ^= std::rotl(x[ 0]+x[ 3], 7);  x[ 2] ^= std::rotl(x[ 1]+x[ 0], 9);
+    x[ 3] ^= std::rotl(x[ 2]+x[ 1],13);  x[ 0] ^= std::rotl(x[ 3]+x[ 2],18);
+    x[ 6] ^= std::rotl(x[ 5]+x[ 4], 7);  x[ 7] ^= std::rotl(x[ 6]+x[ 5], 9);
+    x[ 4] ^= std::rotl(x[ 7]+x[ 6],13);  x[ 5] ^= std::rotl(x[ 4]+x[ 7],18);
+    x[11] ^= std::rotl(x[10]+x[ 9], 7);  x[ 8] ^= std::rotl(x[11]+x[10], 9);
+    x[ 9] ^= std::rotl(x[ 8]+x[11],13);  x[10] ^= std::rotl(x[ 9]+x[ 8],18);
+    x[12] ^= std::rotl(x[15]+x[14], 7);  x[13] ^= std::rotl(x[12]+x[15], 9);
+    x[14] ^= std::rotl(x[13]+x[12],13);  x[15] ^= std::rotl(x[14]+x[13],18);
   }
   for (int i=0; i<16; ++i) b[i]+=x[i];
 }

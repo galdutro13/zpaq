@@ -1,13 +1,16 @@
 # Arquitetura do ZPAQ 7.15
 
-O executável reúne três camadas da aplicação e se liga a uma biblioteca estática. A compilação usa C++14. O cabeçalho público [libzpaq.h](../../libzpaq.h) permanece utilizável por consumidores C++11. Os testes compilam consumidores com o cabeçalho atual e o da versão original.
+O executável reúne três camadas da aplicação e se liga a uma biblioteca estática. A aplicação, a biblioteca e os programas que incluem [libzpaq.h](../../libzpaq.h) exigem C++23. Os testes compilam dois consumidores em C++23, um com o cabeçalho atual e outro com o cabeçalho histórico de 7.15.
+
+`StringBuffer::view()` reúne os bytes escritos e seu tamanho em um `std::span<const char>`, sem copiar ou avançar o cursor de leitura. Obtenha uma nova visão após modificar o buffer. O objeto precisa continuar vivo. Uma posição de escrita além da alocação, permitida por `resize()`, provoca um diagnóstico pelo callback de erro ao solicitar a visão.
 
 | Camada | Responsabilidade | Dependências |
 |---|---|---|
 | [CLI](../../src/cli/) | Entrada do processo, conversão de argumentos, opções, ajuda, despacho, medição de tempo e código de saída | Arquivamento, plataforma e API pública |
-| [Arquivamento](../../src/archive/) | Seleção, histórico, transações, leitura e escrita de arquivos, filas de trabalho | Plataforma e API pública |
+| [Arquivamento](../../src/archive/) | Seleção, histórico, transações, leitura e escrita de arquivos, filas de trabalho | Plataforma, utilitários comuns e API pública |
 | [Plataforma](../../src/platform/) | Arquivos, codificação, relógio, operações específicas de Windows e Unix e primitivas de sincronização | APIs de sistema e tipos comuns, incluindo o callback de erro da biblioteca |
-| [Biblioteca](../../src/libzpaq/) | Formato ZPAQ, compressão, descompressão, modelos, criptografia e execução ZPAQL | C++, primitivas do sistema e divsufsort |
+| [Biblioteca](../../src/libzpaq/) | Formato ZPAQ, compressão, descompressão, modelos, criptografia e execução ZPAQL | C++, utilitários comuns, primitivas do sistema e divsufsort |
+| [Utilitários comuns](../../src/common/) | Conversão decimal e leitura de inteiros com ordem de bytes explícita para a biblioteca e o arquivador | Biblioteca padrão de C++23 |
 | [divsufsort](../../third_party/divsufsort/) | Ordenação de sufixos usada nas transformações | Implementação original com licença MIT |
 
 ## Ciclo de uma operação
@@ -17,6 +20,18 @@ O executável reúne três camadas da aplicação e se liga a uma biblioteca est
 3. O leitor identifica o formato incremental ou streaming. No formato incremental, lê cabeçalhos de transação C, salta dados D, interpreta tabelas de fragmentos H e aplica índices de arquivos I. A posição retornada delimita onde a próxima atualização pode começar. A ordem e as condições de recuperação do leitor original foram mantidas.
 4. A seleção compartilha regras de nomes, inclusão, exclusão e renomeação. As entradas locais e arquivadas vivem em mapas separados. Blocos e filas guardam iteradores desses mapas durante o processamento. O estado não é copiável.
 5. A aplicação fornece `libzpaq::error` e a implementação de `print_progress` declarada em `archive/progress.h`. Os comandos mantêm as mensagens específicas de cada operação junto ao ponto em que são produzidas. A biblioteca pode ser ligada a outro consumidor que forneça o próprio tratamento de erro.
+
+## Limites de leitura e escrita
+
+O leitor recebe uma visão de cada bloco descomprimido. A tabela H valida o tamanho do bloco antes de percorrer os fragmentos. No índice I, a busca pelo terminador do nome examina no máximo 65.536 bytes dentro do bloco. O leitor valida os tamanhos dos atributos e dos identificadores de fragmentos antes de consumir cada campo, mesmo quando um filtro dispensa a entrada.
+
+`readMetadata` usa `std::expected` para devolver o diagnóstico à função que aplica o registro. A aplicação continua a chamar `libzpaq::error` e a tratar a falha no limite do bloco. Um registro completo substitui o anterior, inclusive em caso de exclusão. Enquanto as chaves selecionadas estiverem em ordem crescente ou decrescente, o leitor sugere a posição vizinha para `insert_or_assign`. Ao mudar a direção, deixa a busca a cargo do mapa pelo restante do bloco.
+
+Na adição, uma visão dos bytes ainda disponíveis no buffer de entrada de 4 KiB atravessa os limites dos fragmentos. O fim da entrada só ocorre quando a próxima leitura não produz bytes. Na extração, cada verificação de SHA-1 consome um fragmento da visão do bloco. O tamanho declarado precisa caber nos bytes restantes.
+
+`OutputArchive::write` copia trechos contíguos para o buffer de 64 KiB. Ao preenchê-lo exatamente, mantém os bytes pendentes até a próxima escrita, uma descarga explícita, um reposicionamento ou o fechamento. A destruição após uma falha continua descartando a parte pendente.
+
+Os campos do diário usam ordem de bytes little-endian. SHA e AES leem palavras big-endian. As leituras usam `memcpy` para aceitar endereços desalinhados e `std::byteswap` quando aplicável. O índice de deduplicação continua interpretando o prefixo do hash na ordem nativa, válida apenas em memória.
 
 ## Operações e concorrência
 
@@ -38,7 +53,7 @@ Na extração de blocos indexados, a thread chamadora executa uma das tarefas de
 
 `FileHandle` fecha cada arquivo sob sua responsabilidade, inclusive quando uma exceção interrompe o processamento. A restauração de atributos recebe a propriedade por `release()`. A gravação da cauda de `OutputArchive` depende do fechamento explícito. O destrutor libera o arquivo sem confirmar dados pendentes. O objeto AES usa propriedade exclusiva.
 
-No índice, o mapa mantém a ordenação por nome e os iteradores usados pelos blocos. `readIndex` transfere a chave e o vetor de fragmentos após validar a entrada. Uma nova versão substitui a anterior inclusive quando registra exclusão. A listagem reserva espaço para as entradas internas visíveis e as externas. O cálculo de tamanhos dos diretórios também conta as entradas vigentes, sem outra passagem pelo mapa.
+No índice, o mapa mantém a ordenação por nome e os iteradores usados pelos blocos. A listagem reserva espaço para as entradas internas visíveis e as externas. O cálculo de tamanhos dos diretórios também conta as entradas vigentes, sem outra passagem pelo mapa.
 
 O relógio monotônico mede duração e progresso. Datas de transações e arquivos continuam usando o calendário original.
 
@@ -48,7 +63,9 @@ O relógio monotônico mede duração e progresso. Datas de transações e arqui
 
 `compression` divide a entrada em blocos e seleciona o método. `config` gera a configuração e `transforms` aplica LZ77, BWT e E8E9. `compressor` controla o ciclo de blocos e segmentos. `codec` contém o codificador, o decodificador, o pós-processamento e a leitura de segmentos. Depois de carregar o cabeçalho, `Decompresser::decompress` escolhe uma vez por chamada entre saída direta e execução do programa PCOMP. Os dois caminhos compartilham o laço de leitura e a detecção do fim de segmento. Os módulos de compilação, máquina ZPAQL, predição e componentes preservam as tabelas e os algoritmos originais.
 
-`jit` concentra a montagem x86, a memória executável e a escolha entre código gerado e interpretador. Com `NOJIT`, as chamadas usam o interpretador. `hash`, `crypto` e `io` oferecem as funções comuns. Os cabeçalhos privados permanecem sob `src`. O corpo de divsufsort, incluindo seu aviso de licença, foi transferido integralmente. As chamadas que dependiam da macro MAX dessa implementação agora usam `std::max` com os mesmos tipos.
+`jit` concentra a montagem x86, a memória executável e a escolha entre código gerado e interpretador. Com `NOJIT`, as chamadas usam o interpretador. `ZPAQL::interpret` compartilha a implementação das instruções entre dois modos selecionados na compilação. A execução normal segue até `HALT`. O método `execute()` avança uma instrução por vez para os consumidores que implementam o rastreamento por `ZPAQL::step`.
+
+`hash`, `crypto` e `io` oferecem as funções comuns. Os cabeçalhos privados permanecem sob `src`. O corpo de divsufsort, incluindo seu aviso de licença, foi transferido integralmente. As chamadas que dependiam da macro MAX dessa implementação agora usam `std::max` com os mesmos tipos.
 
 ## Compilação
 

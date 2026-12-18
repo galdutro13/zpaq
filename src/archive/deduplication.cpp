@@ -1,19 +1,22 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "archive/deduplication.h"
 #include "platform/filesystem.h"
+#include <bit>
 
 namespace zpaq {
 
 // Compute a hash index for sha1[20]
 unsigned FragmentIndex::hash(const char* sha1) {
-  return (*(const unsigned*)sha1)&(t.size()-1);
+  // A digest need not be aligned. Keep native byte order for the in-memory key.
+  unsigned prefix;
+  memcpy(&prefix, sha1, sizeof(prefix));
+  return prefix & (t.size()-1);
 }
 
 // r = fragments, sz = estimated number of fragments needed
 FragmentIndex::FragmentIndex(vector<Fragment>& r, size_t sz): htr(r), t(0), htsize(1) {
-  int b;
-  for (b=1; sz*3>>b; ++b);
-  t.resize(1, b-1);
+  const int bits=std::bit_width(sz*3);
+  t.resize(1, std::max(0, bits-1));
   update();
 }
 

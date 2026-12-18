@@ -4,6 +4,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <utility>
 
 using namespace libzpaq;
 using std::string;
@@ -15,6 +16,15 @@ void libzpaq::error(const char* message) { throw Failure(message); }
 
 // The public header leaves this optional diagnostic hook to the application.
 int libzpaq::Predictor::stat(int x) { return isModeled() ? x : 0; }
+
+// An external tracer still needs to advance exactly one instruction per call.
+int libzpaq::ZPAQL::step(U32 input, int restart) {
+  if (restart) {
+    pc = hbegin;
+    a = input;
+  }
+  return execute();
+}
 
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error( \
     string(__FILE__) + ":" + std::to_string(__LINE__) + ": " #condition); } while (0)
@@ -109,7 +119,43 @@ void postProcessor() {
   expectError([&] { pp.write(0); }, "Empty PCOMP");
 }
 
+#ifndef ZPAQ_ORIGINAL_HEADER
+template<class T>
+concept HasTemporaryView = requires { T{}.view(); };
+
+static_assert(!HasTemporaryView<StringBuffer>);
+static_assert(std::is_same_v<decltype(std::declval<const StringBuffer&>().view()),
+                             std::span<const char>>);
+
+void bufferView() {
+  StringBuffer b;
+  CHECK(b.view().empty());
+  const string data("a\0b\xff", 4);
+  b.write(data.data(), data.size());
+  CHECK(b.get() == 'a');
+  const auto whole = b.view();
+  CHECK(whole.data() == b.c_str() && std::ranges::equal(whole, data));
+  CHECK(b.remaining() == 3);
+  b.resize(2);
+  CHECK(b.view().size() == 2 && b.view().back() == 0);
+  for (int i = 0; i < 1024; ++i) b.put(i);
+  CHECK(b.view().size() == 1026 && U8(b.view().back()) == 255);
+  StringBuffer other;
+  b.swap(other);
+  CHECK(b.view().empty() && other.view().size() == 1026);
+  other.reset();
+  CHECK(other.view().empty());
+  other.resize(1);  // moves the write position without allocating
+  expectError([&] { (void)other.view(); }, "StringBuffer view exceeds allocation");
+  other.resize(0);
+  CHECK(other.view().empty());
+}
+#endif
+
 void buffers() {
+#ifndef ZPAQ_ORIGINAL_HEADER
+  bufferView();
+#endif
   alignedStorage<U8>();
   alignedStorage<U16>();
   alignedStorage<U32>();
@@ -157,8 +203,14 @@ void crypto() {
   sha.write(letters.data(), 1);
   sha.write(letters.data()+1, 999999);
   CHECK(hex(sha.result(), 20) == "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+  // Neither a complete SHA-1 block nor an AES key or IV needs word alignment.
+  alignas(U32) char storage[65];
+  char* const key = storage + 1;
+  memset(key, 'a', 64);
+  sha.write(key, 64);
+  CHECK(hex(sha.result(), 20) == "0098ba824b5c16427bd7a1122a5a442a25ec644d");
   // AES known-answer tests, FIPS 197.
-  char key[32], zero[32] = {};
+  char zero[32] = {};
   for (int i = 0; i < 32; ++i) key[i] = i;
   const char* expected[] = {"69c4e0d86a7b0430d8cdb78070b4c55a", "dda97ca4864cdfe06eaf70a0ec0d7191",
                             "8ea2b7ca516745bfeafc49904b496089"};
@@ -322,10 +374,29 @@ string execute(string program, U32 value) {
   machine.output = &out;
   machine.run(value);
   machine.flush();
+  // Run the same program through the independent tracing interface.
+  machine.inith();
+  Output trace;
+  machine.output = &trace;
+  int steps = 0;
+  while (machine.step(value, steps == 0)) CHECK(++steps < 1000);
+  machine.flush();
+  CHECK(trace.data == out.data);
   return out.data;
 }
 
 void language() {
+  ZPAQL machine, post;
+  Compiler compiler("comp 0 0 0 0 0 hcomp a++ out halt end", 0, machine, post, 0);
+  machine.inith();
+  Output trace;
+  machine.output = &trace;
+  CHECK(machine.step('A', 1) == 1);
+  machine.flush();
+  CHECK(trace.data.empty());
+  CHECK(machine.step(0, 0) == 1);
+  machine.flush();
+  CHECK(trace.data == "B" && machine.step(0, 0) == 0);
   CHECK(execute("a+= 128 out a>>= 8 out", 5) == string("\x85\x00", 2));
   CHECK(execute("*b= 65 *b<>a out a=*b out", 66) == "AB");
   CHECK(execute("do out a-- a> 0 while", 3) == string("\3\2\1", 3));

@@ -11,8 +11,8 @@ LIBZPAQ is a C++ library providing data compression and decompression
 services using the ZPAQ level 2 format as described in
 http://mattmahoney.net/zpaq/
 
-An application wishing to use these services should #include "libzpaq.h"
-and link with libzpaq.a (and advapi32.lib in Windows/VC++).
+Compile the application in C++23 mode, #include "libzpaq.h" and link
+with libzpaq.a (and advapi32.lib in Windows/VC++).
 libzpaq recognizes the following options:
 
   -DDEBUG   Turn on assertion checks (slower).
@@ -306,6 +306,7 @@ input size is unknown.
     void put(int c);              // write 1 byte to memory
     void write(const char* buf, int n);  // write n bytes
     const char* c_str() const;    // read-only access to written data
+    std::span<const char> view() const &;  // bytes and length, no copy
     unsigned char* data();        // read-write access
     size_t size() const;          // number of bytes written
     size_t remaining() const;     // number of bytes to read until EOF
@@ -334,6 +335,12 @@ c_str() provides read-only access to the data. It is not NUL terminated.
 data() provides read-write access. Either may return NULL if size()
 is 0. write(), put(), reset(), swap(), and the destructor may
 invalidate saved pointers.
+
+view() returns the entire written range, including any embedded zeros
+and bytes already read. It borrows storage from a named buffer. Obtain
+a new view after modifying the buffer and never use it after destruction.
+If resize() has advanced the write position beyond the allocation, view()
+calls error() instead of returning a range outside the allocation.
 
 setLimit() sets a maximum size. It will call error() if you try to
 write past it. The default is -1 or no limit.
@@ -832,6 +839,10 @@ Use at your own risk.
 #ifndef LIBZPAQ_H
 #define LIBZPAQ_H
 
+#if (defined(_MSVC_LANG) ? _MSVC_LANG : __cplusplus) <= 202002L
+#error "libzpaq requires C++23 or later"
+#else
+
 #ifndef DEBUG
 #define NDEBUG 1
 #endif
@@ -842,6 +853,7 @@ Use at your own risk.
 #include <algorithm>
 #include <climits>
 #include <memory>
+#include <span>
 
 namespace libzpaq {
 
@@ -1078,6 +1090,8 @@ private:
   // Support code
   int assemble();  // put JIT code in rcode
   void init(int hbits, int mbits);  // initialize H and M sizes
+  enum class RunMode { singleStep, untilHalt };
+  template<RunMode mode> int interpret();
   int execute();  // interpret 1 instruction, return 0 after HALT, else 1
   void run0(U32 input);  // default run() if not JIT
   void div(U32 x) {if (x) a/=x; else a=0;}
@@ -1488,6 +1502,16 @@ public:
   // Return the entire string as a read-only array.
   const char* c_str() const {return (const char*)p;}
 
+  [[nodiscard]] std::span<const char> view() const & {
+    // resize() can advance the write position without allocating storage.
+    if (wpos>al) {
+      error("StringBuffer view exceeds allocation");
+      return {};
+    }
+    return {c_str(), wpos};
+  }
+  std::span<const char> view() const && = delete;
+
   // Truncate the string to size i.
   void resize(size_t i) {
     wpos=i;
@@ -1518,4 +1542,5 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method,
 
 }  // namespace libzpaq
 
+#endif  // C++23
 #endif  // LIBZPAQ_H

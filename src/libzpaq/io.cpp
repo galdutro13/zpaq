@@ -1,11 +1,12 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include "common/byte_order.h"
 
 namespace libzpaq {
 
 // Read 16 bit little-endian number
 int toU16(const char* p) {
-  return (p[0]&255)+256*(p[1]&255);
+  return zpaq_detail::loadWord<U16, std::endian::little>(p);
 }
 
 // Default read() and write()

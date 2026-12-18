@@ -3,6 +3,7 @@
 #include "platform/time.h"
 #include "platform/filesystem.h"
 #include "platform/encoding.h"
+#include <algorithm>
 #include <memory>
 
 namespace zpaq {
@@ -61,14 +62,12 @@ string append_path(string a, string b) {
 
 // Rename name using tofiles[]
 string renamePath(const Options& options, string name) {
-  if (options.files.size()==0 && options.tofiles.size()>0)  // append prefix tofiles[0]
+  if (options.files.empty() && !options.tofiles.empty())  // append prefix tofiles[0]
     name=append_path(options.tofiles[0], name);
   else {  // replace prefix files[i] with tofiles[i]
-    const int n=name.size();
     for (unsigned i=0; i<options.files.size() && i<options.tofiles.size(); ++i) {
-      const int fn=options.files[i].size();
-      if (fn<=n && options.files[i]==name.substr(0, fn))
-        return options.tofiles[i]+name.substr(fn);
+      if (name.starts_with(options.files[i]))
+        return options.tofiles[i]+name.substr(options.files[i].size());
     }
   }
   return name;
@@ -77,29 +76,17 @@ string renamePath(const Options& options, string name) {
 // Test whether filename and attributes are selected by files, -only, and -not
 // If rn then test renamed filename.
 bool isSelected(const Options& options, const char* filename, bool rn) {
-  bool matched=true;
-  if (options.files.size()>0) {
-    matched=false;
-    for (unsigned i=0; i<options.files.size() && !matched; ++i) {
-      if (rn && i<options.tofiles.size()) {
-        if (ispath(options.tofiles[i].c_str(), filename)) matched=true;
-      }
-      else if (ispath(options.files[i].c_str(), filename)) matched=true;
-    }
+  const auto matches=[filename](const string& pattern) {
+    return ispath(pattern.c_str(), filename);
+  };
+  if (!options.files.empty()) {
+    bool matched=false;
+    for (size_t i=0; i<options.files.size() && !matched; ++i)
+      matched=matches(rn && i<options.tofiles.size() ? options.tofiles[i] : options.files[i]);
+    if (!matched) return false;
   }
-  if (!matched) return false;
-  if (options.onlyfiles.size()>0) {
-    matched=false;
-    for (unsigned i=0; i<options.onlyfiles.size() && !matched; ++i)
-      if (ispath(options.onlyfiles[i].c_str(), filename))
-        matched=true;
-  }
-  if (!matched) return false;
-  for (unsigned i=0; i<options.notfiles.size(); ++i) {
-    if (ispath(options.notfiles[i].c_str(), filename))
-      return false;
-  }
-  return true;
+  return (options.onlyfiles.empty() || std::ranges::any_of(options.onlyfiles, matches))
+      && std::ranges::none_of(options.notfiles, matches);
 }
 
 static void addfile(const Options& options, FileMap& external, string filename,

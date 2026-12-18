@@ -5,7 +5,7 @@ ifeq (,$(filter i%86 x86_64 amd64,$(firstword $(subst -, ,$(shell $(CXX) -dumpma
 PLATFORM_FLAGS+=-DNOJIT
 endif
 CXXFLAGS=-O3 -march=native
-CXXSTD=-std=c++14
+CXXSTD=-std=c++23
 PREFIX=/usr/local
 BINDIR=$(PREFIX)/bin
 MANDIR=$(PREFIX)/share/man
@@ -26,7 +26,7 @@ ARCHIVE_DEPS=$(filter $(BUILD)/src/platform/%,$(APP_OBJ)) \
 REF=build/reference/zpaq
 
 .PHONY: all install clean check check-characterization check-regression check-contract \
-        check-api check-compat coverage coverage-reference check-sanitize check-tsan benchmark
+        check-api check-compat coverage coverage-reference check-sanitize check-tsan benchmark benchmark-matrix
 all: $(BIN) zpaq.1
 
 $(BUILD)/%.o: %.cpp Makefile
@@ -59,13 +59,16 @@ $(REF): tests/support/reference.py
 	$(PYTHON) $<
 
 $(CONTRACT): tests/contract/library.cpp libzpaq.h $(LIB)
-	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) -std=c++11 $(LDFLAGS) $< $(LIB) -o $@
+	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTD) $(LDFLAGS) $< $(LIB) -o $@
 
-# Keep both external consumers at C++11, including the one using the 7.15 header.
+# Exercise the common API with the original header, also in C++23 mode.
 $(OLD_API): tests/contract/library.cpp $(LIB) $(REF)
-	$(CXX) -I$(dir $(REF)) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) -std=c++11 $(LDFLAGS) $< $(LIB) -o $@
+	$(CXX) -I$(dir $(REF)) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTD) -DZPAQ_ORIGINAL_HEADER $(LDFLAGS) $< $(LIB) -o $@
 
 check-api: $(OLD_API)
+	@message=$$(printf '#include "libzpaq.h"\n' | $(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) -std=c++20 -x c++ -fsyntax-only - 2>&1) && \
+	  { echo "libzpaq.h unexpectedly accepted C++20"; exit 1; }; \
+	  echo "$$message" | grep -Fq 'libzpaq requires C++23' || { echo "$$message"; exit 1; }
 	$(if $(ZPAQ_API_PROFILE),LLVM_PROFILE_FILE="$(ZPAQ_API_PROFILE)") $(OLD_API)
 
 check-characterization check-regression: $(BIN)
@@ -92,3 +95,6 @@ coverage check-sanitize check-tsan: $(REF)
 
 benchmark:
 	$(PYTHON) tests/benchmarks/compare.py $(BENCH_ARGS)
+
+benchmark-matrix:
+	$(PYTHON) tests/benchmarks/campaign.py

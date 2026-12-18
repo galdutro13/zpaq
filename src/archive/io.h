@@ -3,6 +3,7 @@
 
 #include "platform/filesystem.h"
 #include <memory>
+#include <span>
 
 namespace zpaq {
 
@@ -102,10 +103,22 @@ public:
     }
   }
 
-  // Write buf[0..n-1]
+  // Write ibuf[0..len-1].
   void write(const char* ibuf, int len) override {
-    if (!fp) off+=len;
-    else while (len-->0) put(*ibuf++);
+    if (!fp) {
+      off+=len;
+      return;
+    }
+    if (len<=0) return;
+    std::span<const char> input(ibuf, size_t(len));
+    while (!input.empty()) {
+      // Match put(): flush a full buffer only when another byte arrives.
+      if (ptr==BUFSIZE) flush();
+      const auto n=std::min(input.size(), sizeof(buf)-ptr);
+      memcpy(buf+ptr, input.data(), n);
+      ptr+=n;
+      input=input.subspan(n);
+    }
   }
 
   // Only explicit close commits the buffered tail. On error, the file

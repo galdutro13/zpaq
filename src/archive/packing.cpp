@@ -7,6 +7,7 @@
 #include "archive/selection.h"
 #include "archive/progress.h"
 #include "platform/encoding.h"
+#include <span>
 
 namespace zpaq {
 
@@ -72,19 +73,19 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
   const int ON=4;      // number of order-1 tables to save
   unsigned char o1prev[ON*256]={0};  // last ON order 1 predictions
   libzpaq::Array<char> fragbuf(update.maxFragment);
+  // A zero threshold disables hash-based splits, leaving the size limit.
+  const unsigned threshold=options.fragment<=22 ? 1u<<(22-options.fragment) : 0;
 
   // For each file to be added
   for (unsigned fi=0; fi<=update.candidates.size(); ++fi) {
     FileHandle in;
-    const int BUFSIZE=4096;  // input buffer
-    char buf[BUFSIZE];
-    int bufptr=0, buflen=0;  // read pointer and limit
+    unsigned char buf[4096];
+    std::span<const unsigned char> unread;
     if (fi<update.candidates.size()) {
       assert(update.candidates[fi]->second.ptr.size()==0);
       FileMap::iterator p=update.candidates[fi];
 
       // Open input file
-      bufptr=buflen=0;
       in.open(p->first.c_str(), RB);
       if (!in) {  // skip if not found
         p->second.date=0;
@@ -101,7 +102,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
     for (unsigned fj=0; true; ++fj) {
       int64_t sz=0;  // fragment size;
       unsigned hits=0;  // correct prediction count
-      int c=EOF;  // current byte
+      bool eof=fi==update.candidates.size();
       unsigned htptr=0;  // fragment index
       char sha1result[20]={0};  // fragment hash
       unsigned char o1[256]={0};  // order 1 context -> predicted byte
@@ -111,20 +112,23 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         libzpaq::SHA1 sha1;
         assert(in);
         while (true) {
-          if (bufptr>=buflen) bufptr=0, buflen=fread(buf, 1, BUFSIZE, in.get());
-          if (bufptr>=buflen) c=EOF;
-          else c=(unsigned char)buf[bufptr++];
-          if (c!=EOF) {
-            if (c==o1[c1]) h=(h+c+1)*314159265u, ++hits;
-            else h=(h+c+1)*271828182u;
-            o1[c1]=c;
-            c1=c;
-            sha1.put(c);
-            fragbuf[sz++]=c;
+          if (unread.empty()) {
+            unread={buf, fread(buf, 1, sizeof(buf), in.get())};
+            if (unread.empty()) {
+              eof=true;
+              break;
+            }
           }
-          if (c==EOF
-              || sz>=update.maxFragment
-              || (options.fragment<=22 && h<(1u<<(22-options.fragment)) && sz>=update.minFragment))
+          const unsigned c=unread.front();
+          unread=unread.subspan(1);
+          const bool predicted=c==o1[c1];
+          hits+=predicted;
+          h=(h+c+1)*(predicted ? 314159265u : 271828182u);
+          o1[c1]=c;
+          c1=c;
+          sha1.put(c);
+          fragbuf[sz++]=c;
+          if (sz>=update.maxFragment || (h<threshold && sz>=update.minFragment))
             break;
         }
         assert(sz<=update.maxFragment);
@@ -257,7 +261,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         }
         update.candidates[fi]->second.ptr.push_back(htptr);
       }
-      if (c==EOF) break;
+      if (eof) break;
     }  // end for each fragment fj
     if (fi<update.candidates.size()) {
       update.dedupesize+=fsize;

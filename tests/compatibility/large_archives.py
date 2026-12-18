@@ -1,4 +1,4 @@
-"""Opt-in multiblock matrix for release binaries. See docs/testing/cpp14."""
+"""Opt-in multiblock matrix for release binaries. See docs/testing/cpp23."""
 import hashlib
 import random
 

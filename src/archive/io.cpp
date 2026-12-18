@@ -1,15 +1,12 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "archive/io.h"
+#include "common/decimal.h"
 
 namespace zpaq {
 
 // Convert non-negative decimal number x to string of at least n digits
 string itos(int64_t x, int n) {
-  assert(x>=0);
-  assert(n>=0);
-  string r;
-  for (; x || n>0; x/=10, --n) r=string(1, '0'+x%10)+r;
-  return r;
+  return zpaq_detail::decimal(x, n);
 }
 
 // Replace * and ? in fn with part or digits of part

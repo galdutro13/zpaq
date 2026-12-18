@@ -43,6 +43,8 @@ def area(filename, line):
         return "divsufsort"
     if filename.startswith("third_party/"):
         return "divsufsort"
+    if filename.startswith("src/common/"):
+        return "common"
     if filename in ("libzpaq.h", "libzpaq.cpp") or filename.startswith("src/libzpaq/"):
         return "library"
     return "cli"
@@ -80,7 +82,12 @@ with uncovered.open("w") as out:
 
 summary = {}
 failed = []
-for group in ("cli", "library", "divsufsort"):
+# Shared headers are compiled into both layers. Count them once and enforce
+# the same floors on them. The historical monolith has no shared directory.
+groups = ["cli", "library", "divsufsort"]
+if mode == "coverage":
+    groups.insert(2, "common")
+for group in groups:
     summary[group] = {}
     for kind, floor in (("lines", 80), ("branches", 65), ("functions", 0)):
         values = samples[group][kind]

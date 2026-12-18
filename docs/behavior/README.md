@@ -26,13 +26,21 @@ No cenário com os métodos `00`, `x0,3ci1` e `10`, o arquivo corrompido é omit
 
 A espera antiga no semáforo POSIX verificava o contador uma única vez. Essa fragilidade foi identificada por inspeção. Na implementação atual, uma thread só obtém uma permissão quando o contador permite. Se o produtor falhar antes de encerrar a fila, o cancelamento acorda as threads sem atribuir trabalho inexistente.
 
+## Contratos da migração para C++23
+
+O cabeçalho público exige C++23. `StringBuffer::view()` oferece acesso aos bytes escritos, inclusive aos zeros internos e aos bytes já lidos. A visão não possui os dados. Obtenha outra após modificar o buffer. Uma posição de escrita além da alocação produz o diagnóstico `StringBuffer view exceeds allocation` ao pedir a visão.
+
+O método personalizado inválido `-mx0,0c6000` gera um tamanho de contexto negativo. A versão 7.15 produz o token `/` ao formatá-lo e informa `Config line 2 at /: expected a number`. A conversão decimal preserva esse diagnóstico. A chamada interna `itos(0, 0)` continua devolvendo uma string vazia.
+
+O leitor ignora menos de nove bytes restantes no fim de um índice. Um registro com data, mas sem nome terminado dentro do bloco, aciona `filename too long`. Uma atualização incompleta mantém o valor anterior no mapa. Os contadores avançam nos mesmos pontos da versão de referência.
+
 ## Matriz de rastreabilidade
 
 Os identificadores correspondem aos testes executáveis. As verificações de saída comparam os canais separadamente. Os testes de arquivos verificam também os efeitos no disco.
 
 | Área e risco | Comportamento protegido | Testes |
 |---|---|---|
-| [Contrato da CLI](../../tests/contract/test_cli.py) | Ajuda, opções desconhecidas, argumentos inválidos, nomes de comandos, extensão implícita, destino vazio e códigos de saída | `test_usage`, `test_invalid_parameters`, `test_aliases_and_extension`, `test_missing_and_empty` |
+| [Contrato da CLI](../../tests/contract/test_cli.py) | Ajuda, opções desconhecidas, argumentos e métodos inválidos, nomes de comandos, extensão implícita, destino vazio e códigos de saída | `test_usage`, `test_invalid_parameters`, `test_custom_method_diagnostic`, `test_aliases_and_extension`, `test_missing_and_empty` |
 | [Árvores e seleção](../../tests/characterization/test_workflows.py) | Binários, textos, arquivos vazios, espaços, Unicode, diretórios vazios, permissões, datas, links simbólicos ignorados, precedência de exclusões e renomeação | `test_tree_and_selection` |
 | [Histórico](../../tests/characterization/test_workflows.py) | Adição, atualização, exclusão, restauração por data e versão positiva ou negativa, todas as versões, truncamento, reutilização dos fragmentos e alteração só de atributos | `test_history`, `test_dedup_comparison_and_force` |
 | [Operações especiais](../../tests/characterization/test_workflows.py) | Seleção e cópia integral, índices, arquivos multipartes equivalentes à concatenação, senha ausente ou incorreta e recriptografia | `test_repack_and_index`, `test_multipart`, `test_keys` |
@@ -43,9 +51,13 @@ Os identificadores correspondem aos testes executáveis. As verificações de sa
 | [Extração paralela](../../tests/regression/test_concurrency.py) | Pico de memória em recuperação parcial, fila com mais blocos que posições, fragmentos compartilhados e encerramento | `test_parallel_recovery_reports_peak`, `test_queue_wrap_and_shutdown` |
 | [Índice](../../tests/regression/test_index.py) | Chaves longas, troca de vetores, exclusão e restauração de entradas de versões diferentes | `test_replace_delete_and_restore_long_keys` |
 | [Interoperabilidade](../../tests/compatibility/test_interop.py) | Métodos 0 a 5, BWT explícita e streaming, quatro combinações de escritor e leitor, dois sentidos de atualização incremental, com e sem senha, percentuais de progresso e retornos de carro | `test_cross_read_and_encoding`, `test_alternating_updates`, `test_progress` |
-| [Biblioteca](../../tests/contract/library.cpp) | Transportes padrão, EOF, leituras parciais, limites de memória, alinhamento, callback de erro, SHA-1, SHA-256, AES-CTR, Scrypt e derivação de chave | `buffers`, `crypto` |
+| [Fragmentação](../../tests/compatibility/test_interop.py) | Mesmos bytes com a versão 7.15 em limites de preenchimento do SHA-1, buffers e fragmentos. Leitura cruzada e conteúdo duplicado | `test_fragment_and_digest_boundaries` |
+| [Renomeação no histórico](../../tests/compatibility/test_interop.py) | A opção `-to` produz índices decrescentes e fora de ordem. Escritores alternados produzem os mesmos bytes e a extração com `-all` preserva nomes, datas e modos | `test_renamed_history` |
+| [Biblioteca](../../tests/contract/library.cpp) | Transportes padrão, EOF, leituras parciais, visão dos bytes escritos, limites de memória, alinhamento, callback de erro, SHA-1 e AES-CTR com entradas desalinhadas, SHA-256, Scrypt e derivação de chave | `buffers`, `bufferView`, `crypto` |
+| [Interpretador](../../tests/contract/library.cpp) | Equivalência entre execução completa e passo a passo, avanço de uma instrução, saída e parada em `HALT` | `ZPAQL::step`, `execute`, `language` |
 | [Formato e interpretação](../../tests/contract/library.cpp) | Segmentos, cabeçalhos, comentários, checksums, hook externo de estatísticas, leitura parcial, LZ77, BWT, E8E9, operandos ZPAQL, saltos e erros de compilação e execução | `segments`, `methods`, `language` |
-| [Fronteiras internas](../../tests/contract/archive.cpp) | Valores iniciais, filtros, arquivos multipartes, conversão de datas, colisões de prefixo, crescimento do índice, posição de leitura e bytes do cabeçalho C | `defaults`, `selection`, `fragments`, `journal` |
+| [Fronteiras internas](../../tests/contract/archive.cpp) | Valores iniciais, filtros, arquivos multipartes, conversão de datas, colisões, acesso desalinhado, registros truncados e fora de ordem, posição de leitura e bytes do cabeçalho C | `defaults`, `selection`, `fragments`, `indexRecords`, `journal` |
+| [Conversões e escrita](../../tests/contract/archive.cpp) | Limites inteiros, zeros à esquerda, contagem de bits, escrita em blocos, reposicionamento e descarte do último buffer | `numbers`, `bufferedOutput` |
 | [Recursos e filas](../../tests/contract/archive.cpp) | Despertar sem permissão, cancelamento, contagem de permissões, interrupção do produtor, fechamento e transferência de descritores | `spuriousWakeup`, `permits`, `interruptedProducer`, `ownership` |
 | [Pós-processamento](../../tests/contract/library.cpp) | Estados numéricos, saída direta, programa PCOMP, erros de carregamento e retomada de leituras parciais nas 19 configurações | `postProcessor`, `methods` |
 | [Armazenamento](../../tests/contract/library.cpp) | Alinhamento de 64 bytes, redimensionamento, inicialização e falha por tamanho excessivo em quatro larguras de elemento | `alignedStorage` |

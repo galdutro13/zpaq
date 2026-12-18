@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 import sys
 
+from build import COMPARISONS, STANDARDS
 from results import metrics, read_series
 
 
@@ -16,6 +17,22 @@ def comparable(metadata):
         name: {key: value for key, value in case.items() if key != "allocations"}
         for name, case in metadata["cases"].items()
     }
+    if "comparison" in metadata:
+        if (metadata["final_power"] != metadata["power"] or
+                any(case["power_after"] != metadata["power"] for case in metadata["cases"].values())):
+            raise ValueError("power source changed within the series")
+        common["harness"] = metadata["harness"]
+        if metadata["A"].get("libcxx") != metadata["B"].get("libcxx"):
+            raise ValueError("different C++ standard library versions")
+        left, right = COMPARISONS[metadata["comparison"]]
+        if metadata["mode"] == "control":
+            right = left
+        for side, variant in zip("AB", (left, right)):
+            info = metadata[side]
+            if (info["variant"], info["standard"]) != (variant, STANDARDS[variant]):
+                raise ValueError("wrong source variant or language standard")
+        if right == "B" and metadata["A"]["source_sha256"] != metadata["B"]["source_sha256"]:
+            raise ValueError("the standard comparison requires identical sources")
     return common
 
 
@@ -52,11 +69,15 @@ def assess(control, first, second):
         yield record
 
 
+def write_csv(rows, output):
+    rows = list(rows)
+    writer = csv.DictWriter(output, fieldnames=rows[0].keys(), lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(rows)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("control", "first", "second"):
         parser.add_argument(argument, type=Path)
-    rows = list(assess(**vars(parser.parse_args())))
-    writer = csv.DictWriter(sys.stdout, fieldnames=rows[0].keys(), lineterminator="\n")
-    writer.writeheader()
-    writer.writerows(rows)
+    write_csv(assess(**vars(parser.parse_args())), sys.stdout)

@@ -1,5 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include "common/byte_order.h"
+#include <bit>
 
 namespace libzpaq {
 
@@ -35,13 +37,7 @@ const char* SHA1::result() {
   put(s>>8);
   put(s);
 
-  // copy h to hbuf
-  for (int i=0; i<5; ++i) {
-    hbuf[4*i]=h[i]>>24;
-    hbuf[4*i+1]=h[i]>>16;
-    hbuf[4*i+2]=h[i]>>8;
-    hbuf[4*i+3]=h[i];
-  }
+  for (int i=0; i<5; ++i) zpaq_detail::storeBE32(h[i], hbuf+4*i);
 
   // return hash prior to clearing state
   init();
@@ -53,8 +49,7 @@ void SHA1::write(const char* buf, int64_t n) {
   const unsigned char* p=(const unsigned char*) buf;
   for (; n>0 && (U32(len)&511)!=0; --n) put(*p++);
   for (; n>=64; n-=64) {
-    for (int i=0; i<16; ++i)
-      w[i]=p[0]<<24|p[1]<<16|p[2]<<8|p[3], p+=4;
+    for (int i=0; i<16; ++i, p+=4) w[i]=zpaq_detail::loadBE32(p);
     len+=512;
     process();
   }
@@ -68,10 +63,10 @@ void SHA1::process() {
   #define f(a,b,c,d,e,i) \
     if (i>=16) \
       w[(i)&15]^=w[(i-3)&15]^w[(i-8)&15]^w[(i-14)&15], \
-      w[(i)&15]=w[(i)&15]<<1|w[(i)&15]>>31; \
-    e+=(a<<5|a>>27)+k[(i)/20]+w[(i)&15] \
+      w[(i)&15]=std::rotl(w[(i)&15], 1); \
+    e+=std::rotl(a, 5)+k[(i)/20]+w[(i)&15] \
       +((i)%40>=20 ? b^c^d : i>=40 ? (b&c)|(d&(b|c)) : d^(b&(c^d))); \
-    b=b<<30|b>>2;
+    b=std::rotl(b, 30);
   #define r(i) f(a,b,c,d,e,i) f(e,a,b,c,d,i+1) f(d,e,a,b,c,i+2) \
                f(c,d,e,a,b,i+3) f(b,c,d,e,a,i+4)
   r(0)  r(5)  r(10) r(15) r(20) r(25) r(30) r(35)
@@ -98,21 +93,19 @@ void SHA256::init() {
 
 void SHA256::process() {
 
-  #define ror(a,b) ((a)>>(b)|(a<<(32-(b))))
-
   #define m(i) \
      w[(i)&15]+=w[(i-7)&15] \
-       +(ror(w[(i-15)&15],7)^ror(w[(i-15)&15],18)^(w[(i-15)&15]>>3)) \
-       +(ror(w[(i-2)&15],17)^ror(w[(i-2)&15],19)^(w[(i-2)&15]>>10))
+       +(std::rotr(w[(i-15)&15],7)^std::rotr(w[(i-15)&15],18)^(w[(i-15)&15]>>3)) \
+       +(std::rotr(w[(i-2)&15],17)^std::rotr(w[(i-2)&15],19)^(w[(i-2)&15]>>10))
 
   #define r(a,b,c,d,e,f,g,h,i) { \
-    unsigned t1=ror(e,14)^e; \
-    t1=ror(t1,5)^e; \
-    h+=ror(t1,6)+((e&f)^(~e&g))+k[i]+w[(i)&15]; } \
+    unsigned t1=std::rotr(e,14)^e; \
+    t1=std::rotr(t1,5)^e; \
+    h+=std::rotr(t1,6)+((e&f)^(~e&g))+k[i]+w[(i)&15]; } \
     d+=h; \
-    {unsigned t1=ror(a,9)^a; \
-    t1=ror(t1,11)^a; \
-    h+=ror(t1,2)+((a&b)^(c&(a^b))); }
+    {unsigned t1=std::rotr(a,9)^a; \
+    t1=std::rotr(t1,11)^a; \
+    h+=std::rotr(t1,2)+((a&b)^(c&(a^b))); }
 
   #define mr(a,b,c,d,e,f,g,h,i) m(i); r(a,b,c,d,e,f,g,h,i);
 
@@ -186,7 +179,6 @@ void SHA256::process() {
   #undef mr
   #undef r
   #undef m
-  #undef ror
 };
 
 // Return old result and start a new hash
@@ -205,13 +197,7 @@ const char* SHA256::result() {
   put(s0>>8);
   put(s0);
 
-  // copy s to hbuf
-  for (int i=0; i<8; ++i) {
-    hbuf[4*i]=s[i]>>24;
-    hbuf[4*i+1]=s[i]>>16;
-    hbuf[4*i+2]=s[i]>>8;
-    hbuf[4*i+3]=s[i];
-  }
+  for (int i=0; i<8; ++i) zpaq_detail::storeBE32(s[i], hbuf+4*i);
 
   // return hash prior to clearing state
   init();

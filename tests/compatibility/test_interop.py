@@ -4,6 +4,51 @@ from support.case import ArchiveCase, REFERENCE, STAMP, DATE, stable
 
 
 class Interoperability(ArchiveCase):
+    def test_renamed_history(self):
+        # Renaming sorted inputs can emit a descending or unordered index.
+        sources = ["src-A", "src-B", "src-C", "src-D", "src-E"]
+        layouts = [("z", "d", "c", "b", "a"), ("b", "z", "d", "a", "c")]
+        binaries = (REFERENCE, self.binary)
+        for version, targets in enumerate(layouts, 1):
+            for name in sources:
+                self.put(name, f"{name}/{version}".encode(), STAMP + version, 0o640)
+            archives = []
+            for i in range(2):
+                writer = binaries[(i + version - 1) % 2]
+                self.call("a", f"arc{i}", *sources, "-to", *targets, "-m10", "-t2",
+                          "-until", f"2020-01-0{version + 1}", binary=writer)
+                archives.append((self.root / f"arc{i}.zpaq").read_bytes())
+            self.assertEqual(archives[0], archives[1])
+        for i, reader in enumerate(binaries):
+            self.call("x", f"arc{i}", "-all", "2", "-to", f"out{i}", binary=reader)
+            for version, targets in enumerate(layouts, 1):
+                for name, target in zip(sources, targets):
+                    self.assert_file(f"out{i}/{version:02}/{target}", f"{name}/{version}".encode(),
+                                     STAMP + version, 0o640)
+
+    def test_fragment_and_digest_boundaries(self):
+        # SHA-1 padding, input buffer, minimum and maximum fragment sizes.
+        rng = random.Random(715)
+        limit = (1 << 20) - 4096 - 12  # Method 10 also caps fragments at the block limit.
+        sizes = (0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 1023, 1024, 1025,
+                 4095, 4096, 4097, 8127, 8128, 8129, 130047, 130048, 130049,
+                 limit - 1, limit, limit + 1)
+        data = {f"file-{n}": rng.randbytes(n) for n in sizes}
+        data["duplicate"] = data["file-130049"]
+        for name, content in data.items():
+            self.put(name, content)
+        for fragment in ("0", "4", "22", "23"):
+            with self.subTest(fragment=fragment):
+                args = [*data, "-m10", "-fragment", fragment, "-until", DATE, "-s1"]
+                old, new = "old-" + fragment, "new-" + fragment
+                self.call("a", old, *args, "-t1", binary=REFERENCE)
+                self.call("a", new, *args, "-t3")
+                self.assertEqual((self.root / (new + ".zpaq")).read_bytes(),
+                                 (self.root / (old + ".zpaq")).read_bytes())
+                self.call("x", new, "-to", new, "-t1", binary=REFERENCE)
+                for name, content in data.items():
+                    self.assert_file(new + "/" + name, content)
+
     def test_cross_read_and_encoding(self):
         data = (b"zpaq archive\n" + bytes(range(256))) * 25
         self.put("f", data)

@@ -26,7 +26,7 @@ flags = ["clang++", "-Dunix", "-DNOJIT", "-I", TARGET, "-pthread", "-O0", "-g",
          "-fprofile-instr-generate", "-fcoverage-mapping"]
 run(*flags, "-c", TARGET / "libzpaq.cpp", "-o", build / "libzpaq.o")
 run(*flags, TARGET / "zpaq.cpp", build / "libzpaq.o", "-o", build / "zpaq")
-run(*flags, "-std=c++11", "tests/contract/library.cpp", build / "libzpaq.o",
+run(*flags, "-std=c++23", "-DZPAQ_ORIGINAL_HEADER", "tests/contract/library.cpp", build / "libzpaq.o",
     "-o", build / "library-contract")
 
 # The original check recipe creates and removes fixed names in its working directory.

@@ -1,7 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/transforms.h"
-#include "libzpaq/config.h"
 #include "third_party/divsufsort/divsufsort.h"
+#include <bit>
 
 namespace libzpaq {
 
@@ -231,7 +231,7 @@ void LZBuffer::fill() {
               unsigned l, l1;  // length of match, leading literals
               for (l=h; i+l<n && l<maxMatch && in[p+l]==in[i+l]; ++l);
               for (l1=h; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
-              int score=int(l-l1)*8-lg(i-p)-4*(lit==0 && l1>0)-11;
+              int score=int(l-l1)*8-std::bit_width(i-p)-4*(lit==0 && l1>0)-11;
               for (unsigned a=0; a<h; ++a) score=score*5/8;
               if (score>bscore) blen=l, bp=p, blit=l1, bscore=score;
               if (l<blen || l<minMatch || l>255) break;
@@ -258,7 +258,7 @@ void LZBuffer::fill() {
                 int l1;  // length back from lookahead
                 for (l1=lookahead; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
                 assert(l1>=0 && l1<=int(lookahead));
-                int score=int(l-l1)*8-lg(i-p)-8*(lit==0 && l1>0)-11;
+                int score=int(l-l1)*8-std::bit_width(i-p)-8*(lit==0 && l1>0)-11;
                 if (score>bscore) blen=l, bp=p, blit=l1, bscore=score;
               }
             }
@@ -276,7 +276,7 @@ void LZBuffer::fill() {
             if (p<i && i+blen<=n && in[p+blen-1]==in[i+blen-1]) {
               unsigned l;
               for (l=0; i+l<n && l<maxMatch && in[p+l]==in[i+l]; ++l);
-              int score=l*8-lg(i-p)-2*(lit>0)-11;
+              int score=l*8-std::bit_width(i-p)-2*(lit>0)-11;
               if (score>bscore) blen=l, bp=p, blit=0, bscore=score;
             }
           }
@@ -343,7 +343,7 @@ void LZBuffer::write_literal(unsigned i, unsigned& lit) {
   assert(i>=lit);
   if (level==1) {
     if (lit<1) return;
-    int ll=lg(lit);
+    int ll=std::bit_width(lit);
     assert(ll>=1 && ll<=24);
     putb(0, 2);
     --ll;
@@ -375,10 +375,10 @@ void LZBuffer::write_match(unsigned len, unsigned off) {
     assert(off>0);
     assert(len>=4);
     assert(rb>=0 && rb<=8);
-    int ll=lg(len)-1;
+    int ll=std::bit_width(len)-1;
     assert(ll>=2);
     off+=(1<<rb)-1;
-    int lo=lg(off)-1-rb;
+    int lo=std::bit_width(off)-1-rb;
     assert(lo>=0 && lo<=23);
     putb((lo+8)>>3, 2);// mm
     putb(lo&7, 3);     // mmm

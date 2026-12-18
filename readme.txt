@@ -28,7 +28,8 @@ All remaining code is public domain. See COPYING.
 
 BUILDING
 
-Run make with a C++14 compiler to build zpaq, libzpaq.a and the manual page. Building the
+Run make with a C++23 compiler and standard library to build zpaq,
+libzpaq.a and the manual page. Building the
 manual requires pod2man. The executable and static library can also be
 built individually with make zpaq or make libzpaq.a. Run make install to
 install the executable and manual. PREFIX and DESTDIR are supported.
@@ -38,9 +39,10 @@ compiler targets. Use make clean before changing compiler or flags.
 The tested configuration is macOS arm64 with Apple Clang and -DNOJIT.
 Windows, Linux and the x86 JIT have no runtime validation in this cycle.
 
-Applications can use C++11 or newer to include libzpaq.h, supply
-libzpaq::error and link against libzpaq.a. See tests/contract/library.cpp
-for a consumer example.
+Recompile applications that include libzpaq.h with -std=c++23 or later,
+supply libzpaq::error and link against libzpaq.a. The Reader and Writer
+interfaces are unchanged. StringBuffer::view() exposes the written bytes
+as a borrowed span. See tests/contract/library.cpp for a consumer example.
 
 TESTING
 
@@ -49,12 +51,13 @@ tests. This requires Python 3.9+ and the Git object for 9ab539f. Clang
 and its LLVM tools are used by make coverage, make coverage-reference,
 make check-sanitize (ASan and UBSan) and make check-tsan (ThreadSanitizer).
 Run make benchmark on macOS to compare optimized builds against the
-modular 519f83c revision. Results are saved under build/bench.
+C++14 revision 855cd22. Run make benchmark-matrix for both controls
+and all three paired comparisons. Results are saved under build/bench.
 
 See docs/architecture/README.md for module boundaries,
 docs/behavior/README.md for the behavior matrix and
-docs/testing/README.md for test commands and results. The C++14
-comparison protocol and results are in docs/testing/cpp14/README.md.
+docs/testing/README.md for test commands and results. The migration
+protocol and results are in docs/testing/cpp23/README.md.
 
 Options have the following meanings:
 

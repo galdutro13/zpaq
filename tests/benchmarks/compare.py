@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from build import ROOT, build, environment, sha
+from build import ROOT, COMPARISONS, build, environment, power_source, sha
 from workloads import scenarios, reset, validate, fingerprint, message_hashes
 from results import summarize
 
@@ -58,6 +58,9 @@ def measure(root, args, log, metadata):
                     raise
                 finally:
                     print(json.dumps(row), file=log, flush=True)
+        metadata["cases"][name]["power_after"] = power_source()
+        if metadata["cases"][name]["power_after"] != metadata["power"]:
+            raise RuntimeError(f"power source changed during {name}, repeat this series")
         print(f"{name}: {count} pairs, {time.monotonic()-started:.1f}s", flush=True)
 
     quick = args.mode == "quick"
@@ -80,16 +83,25 @@ def measure(root, args, log, metadata):
 
             pairs(name, metadata["cli_pairs"], cli)
     if args.part in ("all", "index"):
-        for count, width in ((50000, 1), (50000, 64), (5000, 1024)):
+        layouts = [(50000, 1, "sorted"), (50000, 64, "sorted"), (5000, 1024, "sorted"),
+                   (50000, 1, "renamed"), (50000, 1, "reverse"), (50000, 1, "shuffled")]
+        for count, width, layout in layouts:
             for replace in (0, 1):
                 name = ("replace" if replace else "insert") + f"-{count}x{width}"
-                cmd = [str(count), str(width), str(replace)]
+                if layout != "sorted":
+                    name += "-" + layout
+                cmd = [str(count), str(width), str(replace), layout]
                 allocations = {}
+                digests = set()
                 for side, folder in (("A", a), ("B", b)):
                     data = subprocess.check_output([folder / "index-count", *cmd], timeout=90)
-                    calls, size = map(int, data.split())
-                    allocations[side] = dict(calls=calls, requested_bytes=size)
-                metadata["cases"][name] = dict(command=cmd, allocations=allocations)
+                    digest, calls, size = data.decode().split()
+                    digests.add(digest)
+                    allocations[side] = dict(calls=int(calls), requested_bytes=int(size))
+                if len(digests) != 1:
+                    raise ValueError(f"different index fixtures: {name}")
+                metadata["cases"][name] = dict(command=cmd, allocations=allocations,
+                                               index_sha1=digests.pop())
 
                 def index(binary):
                     timed([binary / "index-bench", *cmd], root)
@@ -101,26 +113,36 @@ def measure(root, args, log, metadata):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("control", "quick", "full"), default="full")
+    parser.add_argument("--comparison", choices=COMPARISONS, default="total",
+                        help="compare 855cd22 in C++14/23, code changes in C++23, or both")
     parser.add_argument("--part", choices=("cli", "index", "extract", "all"), default="all")
+    parser.add_argument("--output", type=Path, help="new directory for this series")
     args = parser.parse_args()
     if sys.platform != "darwin":
         parser.error("this protocol uses Darwin wait4 RSS units and macOS hardware metadata")
     os.environ.update(LC_ALL="C", TZ="UTC")
-    out = ROOT / "build/bench" / time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    utc = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    out = args.output.resolve() if args.output else ROOT / "build/bench" / utc
     out.mkdir(parents=True)
     print(out, flush=True)
-    metadata = dict(environment(), mode=args.mode, part=args.part, cases={}, utc=out.name,
+    metadata = dict(environment(), comparison=args.comparison,
+                    mode=args.mode, part=args.part, cases={}, utc=utc,
                     cli_pairs=3 if args.mode == "quick" else (24 if args.part == "extract" else 8))
     with tempfile.TemporaryDirectory(dir=out) as tmp, (out / "build.log").open("w") as log:
         root = Path(tmp)
-        metadata["A"] = build(root / "A", True, log)
-        metadata["B"] = metadata["A"] if args.mode == "control" else build(root / "B", False, log)
+        # A/B in the raw samples denote the left and right side of a pair.
+        left, right = COMPARISONS[args.comparison]
+        metadata["A"] = build(root / "A", left, log)
+        metadata["B"] = metadata["A"] if args.mode == "control" else build(root / "B", right, log)
         try:
             with (out / "samples.jsonl").open("w") as samples:
                 measure(root, args, samples, metadata)
         finally:
             metadata["final_load"] = os.getloadavg()
+            metadata["final_power"] = power_source()
             (out / "metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    if metadata["final_power"] != metadata["power"]:
+        raise RuntimeError("power source changed, repeat this series")
     summarize(out)
 
 
