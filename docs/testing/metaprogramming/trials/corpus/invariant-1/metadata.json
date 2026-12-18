@@ -1,0 +1,111 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5",
+  "model": "Mac17,3",
+  "cores": 10,
+  "ram": "34359738368",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "flags": "-O3 -march=native -Dunix -DNOJIT -pthread",
+  "locale": "C",
+  "timezone": "UTC",
+  "load": [
+    3.23876953125,
+    4.18017578125,
+    4.2333984375
+  ],
+  "power": "Now drawing from 'Battery Power'",
+  "python": "3.13.13",
+  "revision": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "reference": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "seed": 715,
+  "harness": {
+    "assess.py": "4840949c6c437c00ff01e6f5ee71d6ad76f21320cc8d556aa738c3264b112273",
+    "build.py": "37983980439c21b06b68c96b4a5a2049edda219af7a579ca575f5a72007733fc",
+    "campaign.py": "4eb19825a2b2d9a9e425f7422c82e02be8a9588e459eea959399f5fe95b19505",
+    "compare.py": "5aaeafcb77890af4272f65758d9ef808eb5c725a4e4177872dac78e967ad02a0",
+    "costs.py": "a4e587a1785ffb23facc5d0b860f48905976b3dbe99194477f923cedadfdc2aa",
+    "index.cpp": "ae075e6ee65dede79a185dfa75cd657219da95ac51787feb8462101defc7fa1d",
+    "operations.cpp": "b042d2b9802d3cebed4424ba505521cc9dc24e5f85b1f0e50874560f95e5f4a0",
+    "results.py": "dbb908a18f4fb57784816760fb8bc797aa7a8f2bae8388631372461ad15e8b7f",
+    "workloads.py": "7a806f01f8a963c2c3d89d766dc79534e05416a887c570b6843440d9a01915ae",
+    "normalization.py": "8c7e44c7567cbcbe6bd56fdb8b4569c7a6e549a6f40cf922882cd3d6f0bc075a"
+  },
+  "mode": "full",
+  "part": "operations",
+  "cli_pairs": 8,
+  "cases": {
+    "encode-1-hash-source": {
+      "command": [
+        "encode",
+        "x0,1,4,0,3,18",
+        "source"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-hash-binary": {
+      "command": [
+        "encode",
+        "x0,1,4,0,3,18",
+        "binary"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-sa-source": {
+      "command": [
+        "encode",
+        "x0,1,4,0,4,21,1",
+        "source"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-sa-binary": {
+      "command": [
+        "encode",
+        "x0,1,4,0,4,21,1",
+        "binary"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-hash-source": {
+      "command": [
+        "encode",
+        "x0,2,4,0,3,18",
+        "source"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-hash-binary": {
+      "command": [
+        "encode",
+        "x0,2,4,0,3,18",
+        "binary"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-sa-source": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1",
+        "source"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-sa-binary": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1",
+        "binary"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    }
+  },
+  "utc": "20261218-214828",
+  "A": "df13373445b23145dbd007b613a70e2cbd8422469d8fc4cc8e8e342609fc95de",
+  "B": "2ca256199e9b3f9d3767fdd9898dcf1e11a54ee76cd77d11e2f3aab275ca52b8",
+  "driver_sha256": "3d8eb07847875dea4fe5455e79b16e350c963d72d6a3053695cff0530332164f",
+  "data": {
+    "source": "78226abb868c391bd60d2b76bed5fbf32aa608c34a6fcde718649d2f8477cb5d",
+    "binary": "65df5686b9ff1d1978cce215ed81ac42475b7ac91ccccc24587802c9f74f29ab"
+  },
+  "final_power": "Now drawing from 'Battery Power'"
+}

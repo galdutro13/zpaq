@@ -8,9 +8,16 @@
 
 namespace zpaq_detail {
 
+// Only the fixed-width words used by the format have multi-byte loads.
+template<class T>
+concept WireWord = std::same_as<T, std::uint16_t> ||
+                   std::same_as<T, std::uint32_t> ||
+                   std::same_as<T, std::uint64_t>;
+
 // The caller supplies a complete word. Neither journal fields nor key or
 // message buffers are required to be aligned for integer access.
-template<std::unsigned_integral T, std::endian Order>
+template<WireWord T, std::endian Order>
+  requires (Order==std::endian::little || Order==std::endian::big)
 inline T loadWord(const void* source) noexcept {
   if constexpr (std::endian::native==std::endian::little ||
                 std::endian::native==std::endian::big) {

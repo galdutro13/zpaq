@@ -1,5 +1,7 @@
 # Testes e validação do ZPAQ
 
+O [relatório de metaprogramação](metaprogramming/README.md) compara a implementação com `53b7731`, em C++23 nas duas variantes. Inclui o custo de compilação, o tamanho dos binários, a equivalência das tabelas e os ensaios descartados.
+
 O [relatório de migração para C++23](cpp23/README.md) compara a candidata com `855cd22` em C++14 e C++23. O [relatório anterior](cpp14/README.md) usa a versão modular `519f83c`. A referência da CLI e do formato continua sendo `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
 
 ## Reprodução
@@ -18,6 +20,7 @@ O [relatório de migração para C++23](cpp23/README.md) compara a candidata com
 | `make check-sanitize` | Roda a mesma suíte com AddressSanitizer e UndefinedBehaviorSanitizer, interrompendo a execução que detectar um erro |
 | `make check-tsan` | Executa a suíte em uma compilação separada com ThreadSanitizer, incluindo cancelamento e extração com várias threads |
 | `make benchmark` | Compara o executável e o leitor de índices com `855cd22` em macOS. Grava amostras e resumos em `build/bench` |
+| `make benchmark BENCH_ARGS="--comparison meta --mode full"` | Compara a árvore de trabalho com `53b7731`. Acrescente `--part operations` para medir a escrita do índice, os modelos e as transformações isoladamente |
 | `make benchmark-matrix` | Executa os dois controles e duas séries por comparação, verifica a equivalência das condições e gera os três relatórios da migração |
 
 Os testes usam a biblioteca padrão de Python 3.9 ou posterior. O código de produção, os testes internos e os dois consumidores públicos usam C++23. As referências históricas exigem que os objetos do Git estejam presentes localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar de compilador ou opções, executar `make clean`. As medições em `build/bench` são preservadas.

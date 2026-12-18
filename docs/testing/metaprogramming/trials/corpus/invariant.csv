@@ -1,0 +1,9 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+encode-1-hash-source,ms,21,0.986,4.716083,4.604416,-1.958,18,3,4.719667,4.6415,-2.002,19,2,inconclusive
+encode-1-hash-binary,ms,21,1.639,7.250041,6.96575,-3.811,18,3,7.210416,6.959125,-3.068,18,3,inconclusive
+encode-1-sa-source,ms,21,0.634,16.5475,16.525,-0.249,12,9,16.542083,16.550583,-0.226,13,8,inconclusive
+encode-1-sa-binary,ms,21,0.907,16.92025,16.926584,-0.08,13,8,16.950083,16.880583,-0.76,14,7,inconclusive
+encode-2-hash-source,ms,21,0.978,4.439209,4.3505,-1.916,16,5,4.435875,4.313292,-2.29,15,6,inconclusive
+encode-2-hash-binary,ms,21,1.838,6.862708,6.600875,-3.759,19,2,6.845958,6.552333,-4.152,20,1,lower
+encode-2-sa-source,ms,21,0.442,16.288,16.289833,-0.087,12,9,16.308666,16.344084,0.108,10,11,inconclusive
+encode-2-sa-binary,ms,21,0.845,16.66875,16.586208,-0.411,14,7,16.62725,16.624875,-0.051,12,9,inconclusive

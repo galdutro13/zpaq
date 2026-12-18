@@ -4,12 +4,14 @@
 #include "archive/journal.h"
 #include "archive/reader.h"
 #include "archive/selection.h"
+#include "common/byte_order.h"
 #include "libzpaq/config.h"
 #include "platform/time.h"
 #include "platform/threads.h"
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <iterator>
 #include <thread>
 #include <type_traits>
 
@@ -26,6 +28,55 @@ static_assert(!std::is_copy_constructible<CompressJob>::value, "the queue owns i
 static_assert(!std::is_copy_constructible<FileHandle>::value, "one owner per file");
 static_assert(!std::is_copy_constructible<InputArchive>::value, "encrypted input owns its state");
 static_assert(!std::is_copy_constructible<OutputArchive>::value, "output cannot be duplicated");
+
+template<class T>
+concept Loadable = requires(const char* p) {
+  zpaq_detail::loadWord<T, std::endian::little>(p);
+  zpaq_detail::loadWord<T, std::endian::big>(p);
+};
+
+static_assert(Loadable<uint16_t> && Loadable<uint32_t> && Loadable<uint64_t>);
+static_assert(!Loadable<bool> && !Loadable<int32_t> && !Loadable<uint8_t>);
+
+static void unalignedWords() {
+  using zpaq_detail::loadWord;
+  alignas(uint64_t) const unsigned char bytes[] = {0, 0x81, 2, 3, 4, 5, 6, 7, 0xff};
+  const auto* p = bytes + 1;
+  CHECK((loadWord<uint16_t, std::endian::little>(p) == 0x0281));
+  CHECK((loadWord<uint16_t, std::endian::big>(p) == 0x8102));
+  CHECK((loadWord<uint32_t, std::endian::little>(p) == 0x04030281));
+  CHECK((loadWord<uint32_t, std::endian::big>(p) == 0x81020304));
+  CHECK((loadWord<uint64_t, std::endian::little>(p) == 0xff07060504030281ULL));
+  CHECK((loadWord<uint64_t, std::endian::big>(p) == 0x81020304050607ffULL));
+}
+
+template<int N>
+concept WritableWidth = requires(StringBuffer& out) { puti<N>(out, 0); };
+
+static_assert(!WritableWidth<0> && !WritableWidth<9>);
+
+static void journalWidths() {
+  using Write = void (*)(StringBuffer&, uint64_t);
+  constexpr Write write[] = {puti<1>, puti<2>, puti<3>, puti<4>,
+                             puti<5>, puti<6>, puti<7>, puti<8>};
+  const unsigned char expected[] = {0x81, 2, 3, 4, 5, 6, 7, 0xff};
+  for (size_t i = 0; i < std::size(write); ++i) {
+    StringBuffer out;
+    write[i](out, 0xff07060504030281ULL);
+    CHECK(out.size() == i + 1 && !memcmp(out.c_str(), expected, i + 1));
+  }
+
+  // A failed field leaves the bytes already accepted by the buffer.
+  StringBuffer limited;
+  limited.setLimit(2);
+  try {
+    puti<5>(limited, -1);
+    CHECK(false);
+  } catch (const std::runtime_error& e) {
+    CHECK(string(e.what()) == "StringBuffer overflow");
+  }
+  CHECK(limited.size() == 2 && limited.get() == 255 && limited.get() == 255);
+}
 
 static void defaults() {
   Options opt;
@@ -261,7 +312,7 @@ static void indexRecords() {
   auto read = [&] { readIndex(options, state, block, date, false, files); };
   auto begin = [&](const string& name) {
     block.resize(0);
-    puti(block, date, 8);
+    puti<8>(block, date);
     block.write(name.data(), name.size());
     block.put(0);
   };
@@ -276,7 +327,7 @@ static void indexRecords() {
 
   // No full record fits. The original reader ignores these trailing bytes.
   read();
-  puti(block, date, 8);
+  puti<8>(block, date);
   read();
   CHECK(!files && !state.versions.back().updates);
   begin("abc");
@@ -287,41 +338,41 @@ static void indexRecords() {
   CHECK(!files && state.versions.back().updates == 2);
   begin("entry");
   invalid("missing attr");
-  puti(block, 65536, 4);
+  puti<4>(block, 65536);
   invalid("attr too long");
   begin("entry");
-  puti(block, 3, 4);
+  puti<4>(block, 3);
   block.put('u');
   invalid("attr too long");
-  puti(block, 0644, 2);
+  puti<2>(block, 0644);
   invalid("missing ptr");
-  puti(block, 2, 4);
-  puti(block, 1, 4);
+  puti<4>(block, 2);
+  puti<4>(block, 1);
   invalid("ptr list too long");
   CHECK(state.entries.empty() && files == 5);
-  puti(block, 0xffffffff, 4);
+  puti<4>(block, 0xffffffff);
   read();
   CHECK(state.entries.at("entry").ptr == vector<unsigned>({1, 0xffffffff}));
   CHECK(state.entries.at("entry").attr == ('u' | (0644 << 8)));
 
   // Keep a previous entry intact if its replacement is incomplete.
   begin("entry");
-  puti(block, 0, 4);
-  puti(block, 0xffffffff, 4);
+  puti<4>(block, 0);
+  puti<4>(block, 0xffffffff);
   invalid("ptr list too long");
   CHECK(state.entries.at("entry").ptr.size() == 2);
 
   const string longName(65535, 'x');
   begin(longName);
-  puti(block, 65535, 4);
-  puti(block, 0x0102030405060708LL, 8);
+  puti<4>(block, 65535);
+  puti<8>(block, 0x0102030405060708LL);
   for (unsigned i = 8; i < 65535; ++i) block.put('a');
-  puti(block, 0, 4);
+  puti<4>(block, 0);
   read();
   CHECK(state.entries.at(longName).attr == 0x0102030405060708LL);
   block.reset();
   CHECK(state.entries.at(longName).ptr.empty());
-  puti(block, 0, 8);
+  puti<8>(block, 0);
   block.write("entry", 6);
   read();
   CHECK(state.versions.back().deletes == 1);
@@ -348,7 +399,7 @@ static void indexRecords() {
   appendEntry(block, "a", entry, {1});
   appendEntry(block, "z", entry, {5, 6});
   appendEntry(block, "", entry, {});
-  puti(block, 0, 8);
+  puti<8>(block, 0);
   block.write("a", 2);
   read();
   CHECK(state.entries.at("0001/z").ptr == vector<unsigned>({5, 6}));
@@ -407,6 +458,8 @@ int main(int argc, char** argv) {
     CHECK(argc == 2);
     ownership(argv[1]);
     bufferedOutput(argv[1]);
+    unalignedWords();
+    journalWidths();
     defaults();
     spuriousWakeup();
     permits();

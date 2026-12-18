@@ -23,6 +23,8 @@ O executável reúne três camadas da aplicação e se liga a uma biblioteca est
 
 ## Limites de leitura e escrita
 
+O conceito interno `WireWord` delimita as leituras de inteiros sem sinal de 16, 32 ou 64 bits. A ordem dos bytes pertence ao formato de cada campo. A cópia com `memcpy` continua permitindo entradas desalinhadas. Na escrita, `puti<N>` aceita de 1 a 8 bytes e começa pelo menos significativo. Isso inclui os atributos de 3 e 5 bytes. Se faltar espaço, os bytes aceitos antes do erro permanecem no buffer.
+
 O leitor recebe uma visão de cada bloco descomprimido. A tabela H valida o tamanho do bloco antes de percorrer os fragmentos. No índice I, a busca pelo terminador do nome examina no máximo 65.536 bytes dentro do bloco. O leitor valida os tamanhos dos atributos e dos identificadores de fragmentos antes de consumir cada campo, mesmo quando um filtro dispensa a entrada.
 
 `readMetadata` usa `std::expected` para devolver o diagnóstico à função que aplica o registro. A aplicação continua a chamar `libzpaq::error` e a tratar a falha no limite do bloco. Um registro completo substitui o anterior, inclusive em caso de exclusão. Enquanto as chaves selecionadas estiverem em ordem crescente ou decrescente, o leitor sugere a posição vizinha para `insert_or_assign`. Ao mudar a direção, deixa a busca a cargo do mapa pelo restante do bloco.
@@ -58,6 +60,10 @@ No índice, o mapa mantém a ordenação por nome e os iteradores usados pelos b
 O relógio monotônico mede duração e progresso. Datas de transações e arquivos continuam usando o calendário original.
 
 ## Biblioteca
+
+As fórmulas inteiras de `predictor.cpp` e `packing.cpp` geram tabelas `constexpr`. O preditor continua copiando as duas tabelas no primeiro uso de um modelo. Em `compressor.cpp`, a verificação `consteval` confere os comprimentos e terminadores dos três modelos embutidos. O leitor continua validando os cabeçalhos recebidos em tempo de execução.
+
+Em `transforms.cpp`, `LZBuffer::fill` trata BWT separadamente. Para LZ77, a disponibilidade do vetor inverso de sufixos determina a escolha entre duas versões de `fillLz` no início de cada preenchimento do buffer. A busca e a atualização do índice variam com `if constexpr`. Os dois caminhos compartilham a decisão final entre emitir uma correspondência e acumular literais.
 
 `Array<T>` continua usando memória contígua inicializada com zeros. A busca de uma posição alinhada por `std::align` começa no segundo byte da alocação para manter o deslocamento entre 1 e 64. A desalocação recupera o início da região original. `StringBuffer` mantém a troca de buffers sem cópia.
 

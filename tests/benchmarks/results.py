@@ -28,6 +28,10 @@ def read_series(folder):
                         output = row["result_sha256"], row["archive_bytes"], row["messages"]
                         if outputs.setdefault(name, output) != output:
                             raise ValueError(f"inconsistent output in {folder}: {name}")
+                    elif metadata["part"] == "operations":
+                        output = row["fingerprint"]
+                        if not output or outputs.setdefault(name, output) != output:
+                            raise ValueError(f"inconsistent operation in {folder}: {name}")
                     pair[side] = row
                 if i:
                     pairs.append(pair)

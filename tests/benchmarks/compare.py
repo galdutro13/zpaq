@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from build import ROOT, COMPARISONS, build, environment, power_source, sha
+from build import COMPARISONS, ROOT, build, environment, power_source, reference_for, sha
 from workloads import scenarios, reset, validate, fingerprint, message_hashes
 from results import summarize
 
@@ -64,7 +64,17 @@ def measure(root, args, log, metadata):
         print(f"{name}: {count} pairs, {time.monotonic()-started:.1f}s", flush=True)
 
     quick = args.mode == "quick"
-    if args.part != "index":
+    if args.part == "operations":
+        for name, cmd in operations():
+            metadata["cases"][name] = dict(command=cmd)
+
+            def operation(binary):
+                timed([binary / "operations", *cmd], root)
+                digest, ns = (root / "stdout").read_text().strip().rsplit(" ", 1)
+                return dict(elapsed_ns=int(ns), fingerprint=digest)
+
+            pairs(name, 3 if quick else 21, operation)
+    if args.part in ("all", "cli", "extract"):
         extract_only = args.part == "extract"
         for name, folder, cmd, initial, expected, size in scenarios(root, a / "zpaq", extract_only):
             if extract_only and cmd[0] != "x":
@@ -110,14 +120,30 @@ def measure(root, args, log, metadata):
                 pairs(name, 3 if quick else 21, index)
 
 
+def operations():
+    yield "append", ["append"]
+    yield "models", ["models"]
+    for name, method in (("pass", "x0,0"), ("out", "out"),
+                         ("lz", "x0,1,4,0,3,18"), ("bwt", "x0,3ci1")):
+        yield "decode-" + name, ["decode", method, "records"]
+    yield "encode-modeled", ["encode", "x0,2,4,0,4,21,1c0,0,511i2", "records"]
+    for level in (1, 2):
+        for search, args in (("hash", "3,18"), ("sa", "4,21,1")):
+            for corpus in ("records", "random", "repeated"):
+                yield f"encode-{level}-{search}-{corpus}", [
+                    "encode", f"x0,{level},4,0,{args}", corpus]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("control", "quick", "full"), default="full")
     parser.add_argument("--comparison", choices=COMPARISONS, default="total",
-                        help="compare 855cd22 in C++14/23, code changes in C++23, or both")
-    parser.add_argument("--part", choices=("cli", "index", "extract", "all"), default="all")
+                        help="use meta for C++23 vs 53b7731, otherwise compare with 855cd22")
+    parser.add_argument("--part", choices=("cli", "index", "extract", "all", "operations"), default="all")
     parser.add_argument("--output", type=Path, help="new directory for this series")
     args = parser.parse_args()
+    if args.part == "operations" and args.comparison != "meta":
+        parser.error("operations requires --comparison meta")
     if sys.platform != "darwin":
         parser.error("this protocol uses Darwin wait4 RSS units and macOS hardware metadata")
     os.environ.update(LC_ALL="C", TZ="UTC")
@@ -125,15 +151,17 @@ def main():
     out = args.output.resolve() if args.output else ROOT / "build/bench" / utc
     out.mkdir(parents=True)
     print(out, flush=True)
-    metadata = dict(environment(), comparison=args.comparison,
+    reference = reference_for(args.comparison)
+    metadata = dict(environment(reference), comparison=args.comparison,
                     mode=args.mode, part=args.part, cases={}, utc=utc,
                     cli_pairs=3 if args.mode == "quick" else (24 if args.part == "extract" else 8))
     with tempfile.TemporaryDirectory(dir=out) as tmp, (out / "build.log").open("w") as log:
         root = Path(tmp)
         # A/B in the raw samples denote the left and right side of a pair.
         left, right = COMPARISONS[args.comparison]
-        metadata["A"] = build(root / "A", left, log)
-        metadata["B"] = metadata["A"] if args.mode == "control" else build(root / "B", right, log)
+        metadata["A"] = build(root / "A", left, log, reference, args.part == "operations")
+        metadata["B"] = (metadata["A"] if args.mode == "control" else
+                         build(root / "B", right, log, reference, args.part == "operations"))
         try:
             with (out / "samples.jsonl").open("w") as samples:
                 measure(root, args, samples, metadata)

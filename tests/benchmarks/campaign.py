@@ -7,7 +7,7 @@ import sys
 import time
 
 from assess import assess, comparable, write_csv
-from build import COMPARISONS, ROOT
+from build import ROOT
 from results import read_series
 
 
@@ -50,7 +50,7 @@ def reports(folder):
             if builds.setdefault(info["variant"], info) != info:
                 raise ValueError(f"changed binary or source: {name}/{side}")
 
-    for comparison in COMPARISONS:
+    for comparison in ("standard", "code", "total"):
         control = "code-control" if comparison == "code" else "total-control"
         rows = assess(folder / control, folder / (comparison + "-1"), folder / (comparison + "-2"))
         output = io.StringIO()

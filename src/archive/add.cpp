@@ -110,10 +110,10 @@ static int writeIndex(const Options& options, ArchiveState& state, Update& updat
   update.blocklist.push_back(state.fragments.size());
   for (unsigned i=0; i<compressedSizes.size(); ++i) {
     if (update.blocklist[i]<update.blocklist[i+1]) {
-      puti(is, compressedSizes[i], 4);  // compressed size of block
+      puti<4>(is, compressedSizes[i]);  // compressed size of block
       for (unsigned j=update.blocklist[i]; j<update.blocklist[i+1]; ++j) {
         is.write((const char*)state.fragments[j].sha1, 20);
-        puti(is, state.fragments[j].usize, 4);
+        puti<4>(is, state.fragments[j].usize);
       }
       libzpaq::compressBlock(&is, &wp, "0",
           ("jDC"+itos(options.date, 14)+"h"+itos(update.blocklist[i], 10)).c_str(),
@@ -127,7 +127,7 @@ static int writeIndex(const Options& options, ArchiveState& state, Update& updat
   int removed=0;  // count
   for (FileMap::iterator p=state.entries.begin(); p!=state.entries.end(); ++p) {
     if (p->second.date && !p->second.data) {
-      puti(is, 0, 8);
+      puti<8>(is, 0);
       is.write(p->first.c_str(), strlen(p->first.c_str()));
       is.put(0);
       if (options.summary<=0) {

@@ -1,0 +1,12 @@
+--- a/src/libzpaq/transforms.cpp
++++ b/src/libzpaq/transforms.cpp
+@@ -204,0 +205,3 @@
++  // The search strategy stays fixed for the whole buffer.
++  const bool useSuffixArray=isa!=nullptr;
++
+@@ -217 +220 @@
+-    if (isa) {
++    if (useSuffixArray) {
+@@ -306 +309 @@
+-    if (isa)
++    if (useSuffixArray)

@@ -1,5 +1,6 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include <span>
 
 namespace libzpaq {
 
@@ -24,10 +25,22 @@ void Compressor::writeTag() {
   enc.out->put(0xd3);
 }
 
+// Three length-prefixed records followed by a zero-length sentinel.
+// Check their boundaries at compile time without changing the packed layout.
+static consteval bool validModelLengths(std::span<const char> data) {
+  for (int level=1; level<=3; ++level) {
+    if (data.size()<3) return false;
+    const unsigned length=U8(data[0])+256u*U8(data[1]);
+    if (!length || length+2>data.size() || data[length+1]!=0) return false;
+    data=data.subspan(length+2);
+  }
+  return data.size()==2 && data[0]==0 && data[1]==0;
+}
+
 void Compressor::startBlock(int level) {
 
   // Model 1 - min.cfg
-  static const char models[]={
+  static constexpr char models[]={
   26,0,1,2,0,0,2,3,16,8,19,0,0,96,4,28,
   59,10,59,112,25,10,59,10,59,112,56,0,
 
@@ -54,6 +67,7 @@ void Compressor::startBlock(int level) {
   25,25,25,112,56,0,
 
   0,0}; // 0,0 = end of list
+  static_assert(validModelLengths(models));
 
   if (level<1) error("compression level must be at least 1");
   const char* p=models;

@@ -136,12 +136,12 @@ int repackSelected(const Options& options, ArchiveState& state, int64_t sz) {
   for (unsigned i=0; i<state.blocks.size(); ++i) {
     if (state.blocks[i].size>0) {
       StringBuffer is;
-      puti(is, state.blocks[i].bsize, 4);
+      puti<4>(is, state.blocks[i].bsize);
       for (unsigned j=0; j<state.blocks[i].frags; ++j) {
         const unsigned k=state.blocks[i].start+j;
         if (k<1 || k>=state.fragments.size()) error("frag out of range");
         is.write((const char*)state.fragments[k].sha1, 20);
-        puti(is, state.fragments[k].usize, 4);
+        puti<4>(is, state.fragments[k].usize);
       }
       libzpaq::compressBlock(&is, &out, "0",
           ("jDC"+itos(state.versions.back().date, 14)+"h"

@@ -771,15 +771,18 @@ It is used as follows:
   a.size()                 // n (as a size_t)
   a.isize()                // n (as a signed int)
 
-T should be a simple type without constructors or destructors. Arrays
-cannot be copied or assigned. You can also specify the size:
+Use an implicit-lifetime type T with trivial destruction and an alignment
+requirement of at most 64 bytes. Array zeroes the storage and runs no
+element constructors or destructors. If all-zero bits do not represent a
+valid T, assign each element before reading it. Arrays cannot be copied
+or assigned. You can also specify the size:
 
   Array<T> a(n, e);  // n << e
   a.resize(n, e);    // n << e
 
-which is equivalent to n << e except that it calls error("Array too big")
-rather than overflow if n << e would require more than 32 bits. If
-compiled with -DDEBUG, then bounds are checked at run time.
+This requests n << e elements and calls error("Array too big") if the
+element count or allocation size overflows size_t. Compiling with -DDEBUG
+enables bounds checks at run time.
 
 
 ENCRYPTION
@@ -1166,8 +1169,8 @@ private:
   // Modeling support functions
   int predict0();       // default
   void update0(int y);  // default
-  int dt2k[256];        // division table for match: dt2k[i] = 2^12/i
-  int dt[1024];         // division table for cm: dt[i] = 2^16/(i+1.5)
+  int dt2k[256];        // division table for match: dt2k[i] = 2048/i for i > 0
+  int dt[1024];         // division table for cm: dt[i] = (131072/(2*i+3))*2
   U16 squasht[4096];    // squash() lookup table
   short stretcht[32768];// stretch() lookup table
   StateTable st;        // next, cminit functions

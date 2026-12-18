@@ -1,0 +1,218 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5",
+  "model": "Mac17,3",
+  "cores": 10,
+  "ram": "34359738368",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "flags": "-O3 -march=native -Dunix -DNOJIT -pthread",
+  "locale": "C",
+  "timezone": "UTC",
+  "load": [
+    3.23828125,
+    4.7529296875,
+    4.408203125
+  ],
+  "power": "Now drawing from 'Battery Power'",
+  "python": "3.13.13",
+  "revision": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "reference": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "seed": 715,
+  "harness": {
+    "assess.py": "4840949c6c437c00ff01e6f5ee71d6ad76f21320cc8d556aa738c3264b112273",
+    "build.py": "37983980439c21b06b68c96b4a5a2049edda219af7a579ca575f5a72007733fc",
+    "campaign.py": "4eb19825a2b2d9a9e425f7422c82e02be8a9588e459eea959399f5fe95b19505",
+    "compare.py": "5aaeafcb77890af4272f65758d9ef808eb5c725a4e4177872dac78e967ad02a0",
+    "costs.py": "a4e587a1785ffb23facc5d0b860f48905976b3dbe99194477f923cedadfdc2aa",
+    "index.cpp": "ae075e6ee65dede79a185dfa75cd657219da95ac51787feb8462101defc7fa1d",
+    "operations.cpp": "b042d2b9802d3cebed4424ba505521cc9dc24e5f85b1f0e50874560f95e5f4a0",
+    "results.py": "dbb908a18f4fb57784816760fb8bc797aa7a8f2bae8388631372461ad15e8b7f",
+    "workloads.py": "7a806f01f8a963c2c3d89d766dc79534e05416a887c570b6843440d9a01915ae",
+    "normalization.py": "8c7e44c7567cbcbe6bd56fdb8b4569c7a6e549a6f40cf922882cd3d6f0bc075a"
+  },
+  "comparison": "meta",
+  "mode": "full",
+  "part": "operations",
+  "cases": {
+    "append": {
+      "command": [
+        "append"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "models": {
+      "command": [
+        "models"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "decode-pass": {
+      "command": [
+        "decode",
+        "x0,0",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "decode-out": {
+      "command": [
+        "decode",
+        "out",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "decode-lz": {
+      "command": [
+        "decode",
+        "x0,1,4,0,3,18",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "decode-bwt": {
+      "command": [
+        "decode",
+        "x0,3ci1",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-modeled": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1c0,0,511i2",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-hash-records": {
+      "command": [
+        "encode",
+        "x0,1,4,0,3,18",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-hash-random": {
+      "command": [
+        "encode",
+        "x0,1,4,0,3,18",
+        "random"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-hash-repeated": {
+      "command": [
+        "encode",
+        "x0,1,4,0,3,18",
+        "repeated"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-sa-records": {
+      "command": [
+        "encode",
+        "x0,1,4,0,4,21,1",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-sa-random": {
+      "command": [
+        "encode",
+        "x0,1,4,0,4,21,1",
+        "random"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-1-sa-repeated": {
+      "command": [
+        "encode",
+        "x0,1,4,0,4,21,1",
+        "repeated"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-hash-records": {
+      "command": [
+        "encode",
+        "x0,2,4,0,3,18",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-hash-random": {
+      "command": [
+        "encode",
+        "x0,2,4,0,3,18",
+        "random"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-hash-repeated": {
+      "command": [
+        "encode",
+        "x0,2,4,0,3,18",
+        "repeated"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-sa-records": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1",
+        "records"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-sa-random": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1",
+        "random"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    },
+    "encode-2-sa-repeated": {
+      "command": [
+        "encode",
+        "x0,2,4,0,4,21,1",
+        "repeated"
+      ],
+      "power_after": "Now drawing from 'Battery Power'"
+    }
+  },
+  "utc": "20261218-214511",
+  "cli_pairs": 8,
+  "A": {
+    "variant": "B",
+    "standard": "c++23",
+    "cplusplus": "202302L",
+    "libcxx": "220106",
+    "source_sha256": "12057a33ce61003ec1dd3ccf3e100ce5d66048cbaa15ef52cb395aa6b2b2e80a",
+    "cli_sha256": "65df5686b9ff1d1978cce215ed81ac42475b7ac91ccccc24587802c9f74f29ab",
+    "index_sha256": "f5f4a8490ca96924cd3b4f70212464b862ebd37f06d6bb78f5210c05bb7257e0",
+    "counter_sha256": "3663136595d4d423fbbe1b1df048b0a99c9f491606c043a79398d54dc3fabec6",
+    "operations_sha256": "4ae698f52a1626d5da270d1aecc7cccb4781885e688d6ecb39debb0749fcc3e5"
+  },
+  "B": {
+    "variant": "C",
+    "standard": "c++23",
+    "cplusplus": "202302L",
+    "libcxx": "220106",
+    "source_sha256": "33e8542130c454227241a286df9510c31f0c741420fa5b50b8c4d5d4304a3465",
+    "cli_sha256": "d207f4cb9f814350c24ef0ea4371c22a2e87686ecb3c6550bbe48023defa102d",
+    "index_sha256": "df3a8a11a8d5494918f34a8403649b01dcf44fa6d76af1d026099247fe37af6e",
+    "counter_sha256": "5156fad6ab54f02f6b5da845c4bb628dedf820783b9a2f9156538e912b17f401",
+    "operations_sha256": "5c13e2d45bae9e5f9117ac5b7390cc43fbcdce94f637c086cee16e7c1b5c0738",
+    "patch_sha256": "98eed43c5ccf9b6c4c81b924c4baac3098eeb871c2a78551272a0f099b20bfa0",
+    "new_sources": {}
+  },
+  "final_load": [
+    3.06689453125,
+    4.5029296875,
+    4.33251953125
+  ],
+  "final_power": "Now drawing from 'Battery Power'"
+}

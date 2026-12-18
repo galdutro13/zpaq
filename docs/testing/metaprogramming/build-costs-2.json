@@ -1,0 +1,200 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5",
+  "model": "Mac17,3",
+  "cores": 10,
+  "ram": "34359738368",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "flags": "-O3 -march=native -Dunix -DNOJIT -pthread",
+  "locale": "C",
+  "timezone": "UTC",
+  "load": [
+    5.5732421875,
+    4.962890625,
+    4.15966796875
+  ],
+  "power": "Now drawing from 'Battery Power'",
+  "python": "3.13.13",
+  "revision": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "reference": "53b77318d37db748c9df0b4f08b537d1dcd0338b",
+  "seed": 715,
+  "harness": {
+    "assess.py": "4840949c6c437c00ff01e6f5ee71d6ad76f21320cc8d556aa738c3264b112273",
+    "build.py": "37983980439c21b06b68c96b4a5a2049edda219af7a579ca575f5a72007733fc",
+    "campaign.py": "4eb19825a2b2d9a9e425f7422c82e02be8a9588e459eea959399f5fe95b19505",
+    "compare.py": "5aaeafcb77890af4272f65758d9ef808eb5c725a4e4177872dac78e967ad02a0",
+    "costs.py": "a4e587a1785ffb23facc5d0b860f48905976b3dbe99194477f923cedadfdc2aa",
+    "index.cpp": "ae075e6ee65dede79a185dfa75cd657219da95ac51787feb8462101defc7fa1d",
+    "operations.cpp": "b042d2b9802d3cebed4424ba505521cc9dc24e5f85b1f0e50874560f95e5f4a0",
+    "results.py": "dbb908a18f4fb57784816760fb8bc797aa7a8f2bae8388631372461ad15e8b7f",
+    "workloads.py": "7a806f01f8a963c2c3d89d766dc79534e05416a887c570b6843440d9a01915ae",
+    "normalization.py": "8c7e44c7567cbcbe6bd56fdb8b4569c7a6e549a6f40cf922882cd3d6f0bc075a"
+  },
+  "samples": [
+    {
+      "pair": 0,
+      "side": "B",
+      "warmup": true,
+      "clean_ms": 3912.845,
+      "incremental_ms": 1053.220583,
+      "consumer_ms": 750.761084
+    },
+    {
+      "pair": 0,
+      "side": "A",
+      "warmup": true,
+      "clean_ms": 3835.844667,
+      "incremental_ms": 934.621875,
+      "consumer_ms": 713.015417
+    },
+    {
+      "pair": 1,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 3426.840958,
+      "incremental_ms": 922.730542,
+      "consumer_ms": 721.091916
+    },
+    {
+      "pair": 1,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3384.673167,
+      "incremental_ms": 896.330542,
+      "consumer_ms": 736.854917
+    },
+    {
+      "pair": 2,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3776.0795,
+      "incremental_ms": 924.266625,
+      "consumer_ms": 705.901708
+    },
+    {
+      "pair": 2,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 3375.698167,
+      "incremental_ms": 939.098875,
+      "consumer_ms": 714.380792
+    },
+    {
+      "pair": 3,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 3355.067209,
+      "incremental_ms": 935.555542,
+      "consumer_ms": 710.359375
+    },
+    {
+      "pair": 3,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3319.905708,
+      "incremental_ms": 934.272958,
+      "consumer_ms": 723.677625
+    },
+    {
+      "pair": 4,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3522.95675,
+      "incremental_ms": 949.757583,
+      "consumer_ms": 809.373584
+    },
+    {
+      "pair": 4,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 3578.387833,
+      "incremental_ms": 1012.205416,
+      "consumer_ms": 738.902125
+    },
+    {
+      "pair": 5,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 4900.020917,
+      "incremental_ms": 1131.069416,
+      "consumer_ms": 754.497792
+    },
+    {
+      "pair": 5,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3780.449583,
+      "incremental_ms": 1030.292167,
+      "consumer_ms": 751.068542
+    },
+    {
+      "pair": 6,
+      "side": "B",
+      "warmup": false,
+      "clean_ms": 3803.686542,
+      "incremental_ms": 1090.733625,
+      "consumer_ms": 807.547541
+    },
+    {
+      "pair": 6,
+      "side": "A",
+      "warmup": false,
+      "clean_ms": 4200.679375,
+      "incremental_ms": 1014.542708,
+      "consumer_ms": 741.208416
+    }
+  ],
+  "standard": "c++23",
+  "jobs": 4,
+  "control": false,
+  "consumer_sha256": "8c94e2d2a41f6a3e709438f5b716b071a61b806e56fdf1b3e3e3c288a7128325",
+  "utc": "20261218-213930",
+  "changed_units": [
+    "src/archive/add.cpp",
+    "src/archive/journal.cpp",
+    "src/archive/packing.cpp",
+    "src/archive/reader.cpp",
+    "src/archive/repack.cpp",
+    "src/libzpaq/compressor.cpp",
+    "src/libzpaq/predictor.cpp",
+    "src/libzpaq/transforms.cpp"
+  ],
+  "A": {
+    "source_sha256": "12057a33ce61003ec1dd3ccf3e100ce5d66048cbaa15ef52cb395aa6b2b2e80a",
+    "text": {
+      "src/archive/add.cpp": 24916,
+      "src/archive/journal.cpp": 3656,
+      "src/archive/packing.cpp": 12684,
+      "src/archive/reader.cpp": 18156,
+      "src/archive/repack.cpp": 10120,
+      "src/libzpaq/compressor.cpp": 3504,
+      "src/libzpaq/predictor.cpp": 7408,
+      "src/libzpaq/transforms.cpp": 8556
+    },
+    "cli_text": 290688,
+    "sizes": {
+      "zpaq": 425432,
+      "libzpaq.a": 313600,
+      "consumer.o": 186176
+    }
+  },
+  "B": {
+    "source_sha256": "33e8542130c454227241a286df9510c31f0c741420fa5b50b8c4d5d4304a3465",
+    "text": {
+      "src/archive/add.cpp": 24848,
+      "src/archive/journal.cpp": 3656,
+      "src/archive/packing.cpp": 12592,
+      "src/archive/reader.cpp": 18156,
+      "src/archive/repack.cpp": 10112,
+      "src/libzpaq/compressor.cpp": 3504,
+      "src/libzpaq/predictor.cpp": 7408,
+      "src/libzpaq/transforms.cpp": 8800
+    },
+    "cli_text": 290764,
+    "sizes": {
+      "zpaq": 425544,
+      "libzpaq.a": 314168,
+      "consumer.o": 186176
+    }
+  }
+}

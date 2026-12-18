@@ -28,7 +28,7 @@ void e8e9(unsigned char* buf, int n) {
 // args[5] is the log2 hash table size. If 21+args[0] then use a suffix array.
 // args[6] is the secondary context look ahead
 // sap is pointer to external suffix array of inbuf or 0. If supplied and
-//   args[0]=5..7 then it is assumed that E8E9 was already applied to
+//   args[1]=5..7 then it is assumed that E8E9 was already applied to
 //   both the input and sap and the input buffer is not modified.
 
 class LZBuffer final: public libzpaq::Reader {
@@ -61,6 +61,7 @@ class LZBuffer final: public libzpaq::Reader {
   void write_literal(unsigned i, unsigned& lit);
   void write_match(unsigned len, unsigned off);
   void fill();  // encode to buf
+  template<bool UseSuffixArray> void fillLz();
 
   // write k bits of x
   void putb(unsigned x, int k) {
@@ -202,7 +203,14 @@ void LZBuffer::fill() {
     return;
   }
 
-  // LZ77: scan the input
+  if (isa) fillLz<true>();
+  else fillLz<false>();
+}
+
+// Only the search and index updates depend on the strategy. Both paths
+// use the same decision to emit a match or keep accumulating literals.
+template<bool UseSuffixArray>
+void LZBuffer::fillLz() {
   unsigned lit=0;  // number of output literals pending
   const unsigned mask=(1<<checkbits)-1;
   while (i<n && wpos*2<BUFSIZE) {
@@ -214,7 +222,7 @@ void LZBuffer::fill() {
     int bscore=0;  // best cost
 
     // Look up contexts in suffix array
-    if (isa) {
+    if constexpr (UseSuffixArray) {
       if (sa[isa[i&mask]]!=i) // rebuild ISA
         for (unsigned j=0; j<n; ++j)
           if ((sa[j]&~mask)==(i&~mask))
@@ -303,7 +311,7 @@ void LZBuffer::fill() {
     }
 
     // Update index, advance blen bytes
-    if (isa)
+    if constexpr (UseSuffixArray)
       i+=blen;
     else {
       while (blen--) {

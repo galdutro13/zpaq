@@ -7,6 +7,7 @@
 #include "archive/selection.h"
 #include "archive/progress.h"
 #include "platform/encoding.h"
+#include <array>
 #include <span>
 
 namespace zpaq {
@@ -154,17 +155,12 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         int text1=0, exe1=0;
         int64_t h1=sz;
         unsigned char o1ct[256]={0};  // counts of bytes in o1
-        static const unsigned char discount[256]={  // 32768/((i+1)*204)
-          160,80,53,40,32,26,22,20,17,16,14,13,12,11,10,10,
-            9, 8, 8, 8, 7, 7, 6, 6, 6, 6, 5, 5, 5, 5, 5, 5,
-            4, 4, 4, 4, 4, 4, 4, 4, 3, 3, 3, 3, 3, 3, 3, 3,
-            3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-            2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-            1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
+        static constexpr auto discount=[] {
+          std::array<unsigned char, 256> table{};
+          for (std::size_t i=0; i<table.size(); ++i)
+            table[i]=32768/((i+1)*204);
+          return table;
+        }();
         for (int i=0; i<256; ++i) {
           if (o1ct[o1[i]]<255) h1-=(sz*discount[o1ct[o1[i]]++])>>15;
           if (o1[i]==' ' && (isalnum(i) || i=='.' || i==',')) ++text1;
@@ -213,9 +209,9 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
           assert(frags>0);
           assert(frags<state.fragments.size());
           for (unsigned i=state.fragments.size()-frags; i<state.fragments.size(); ++i)
-            puti(sb, state.fragments[i].usize, 4);  // list of frag sizes
-          puti(sb, 0, 4); // omit first frag ID to make block movable
-          puti(sb, frags, 4);  // number of frags
+            puti<4>(sb, state.fragments[i].usize);  // list of frag sizes
+          puti<4>(sb, 0); // omit first frag ID to make block movable
+          puti<4>(sb, frags);  // number of frags
           string m=options.method;
           if (isdigit(options.method[0]))
             m+=","+itos(redundancy/(sb.size()/256+1))

@@ -1,0 +1,22 @@
+--- a/tests/benchmarks/operations.cpp
++++ b/tests/benchmarks/operations.cpp
+@@ -0,0 +1,2 @@
++#include <fstream>
++#include <iterator>
+@@ -59,12 +61,4 @@
+-    const std::string_view corpus(argv[3]);
+-    std::string data;
+-    std::mt19937 random(715);
+-    while (data.size() < 512 * 1024) {
+-      if (corpus == "random") data += char(random() & 255);
+-      else if (corpus == "repeated") data += "ZPAQ test of repeated text.\n";
+-      else if (corpus == "records")
+-        data += "id=" + std::to_string(data.size()) + " a record containing value " +
+-                std::to_string(random() % 10000) + "\n";
+-      else return 2;
+-    }
+-    data.resize(512 * 1024);
++
++    std::ifstream file(argv[3], std::ios::binary);
++    if (!file) return 4;
++    std::string data((std::istreambuf_iterator<char>(file)),std::istreambuf_iterator<char>());

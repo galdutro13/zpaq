@@ -1,6 +1,7 @@
 // Independent consumer of the public header. NDEBUG is enabled in release builds.
 #include "libzpaq.h"
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -31,6 +32,17 @@ int libzpaq::ZPAQL::step(U32 input, int restart) {
 
 static_assert(!std::is_copy_constructible<Array<U8>>::value, "array storage is unique");
 static_assert(!std::is_copy_assignable<StringBuffer>::value, "buffer storage is unique");
+
+// Guard the types used by this project without constraining external consumers.
+template<class T>
+constexpr bool trivialStorage = std::is_trivially_copyable_v<T> &&
+                                std::is_trivially_destructible_v<T> && alignof(T) <= 64;
+static_assert(trivialStorage<U8> && trivialStorage<U16> && trivialStorage<U32>);
+static_assert(trivialStorage<unsigned> && trivialStorage<int> && trivialStorage<char>);
+static_assert(trivialStorage<const char*>);
+
+struct Forward;
+static_assert(std::is_same_v<decltype(std::declval<Array<Forward>&>()[0]), Forward&>);
 
 template<class F> void expectError(F operation, const char* reason) {
   try { operation(); }
@@ -160,6 +172,17 @@ void buffers() {
   alignedStorage<U16>();
   alignedStorage<U32>();
   alignedStorage<U64>();
+  Array<const char*> arguments(2);
+  const char name[] = "zpaq";
+  arguments[1] = name;
+  CHECK(arguments[1] == name);
+  struct Pair { U32 first, second; };
+  Array<Pair> pairs(2);
+  CHECK(reinterpret_cast<uintptr_t>(&pairs[0]) % 64 == 0);
+  pairs[1] = {1, 2};
+  CHECK(pairs(3).second == 2);
+  pairs.resize(2);
+  CHECK(!pairs[1].first && !pairs[1].second);
   Input in(string("A\0\xff", 3));
   char buf[8];
   CHECK(in.read(buf, 0) == 0 && in.read(buf, 2) == 2);
@@ -237,6 +260,47 @@ void crypto() {
   CHECK(data[0] != 'z' && data[0] != '7');
 }
 
+// SHA-1 of each complete length-prefixed HCOMP record at 53b7731.
+void builtinModels() {
+  const char* fingerprints[] = {
+    "d3757a28670bc4d64c0cce2b08f543f1a381ed59",
+    "c629f5bbb5181207e7e76ca99f5e0655d57086e5",
+    "858399172b5e1b4032ba95fb092ff0ea164f9ac2"
+  };
+  for (int level = 1; level <= 3; ++level) {
+    StringBuffer archive, header;
+    Compressor c;
+    c.setOutput(&archive);
+    c.startBlock(level);
+    c.hcomp(&header);
+    SHA1 hash;
+    hash.write(header.c_str(), header.size());
+    CHECK(hex(hash.result(), 20) == fingerprints[level - 1]);
+    Input text("a small block");
+    c.startSegment();
+    c.setInput(&text);
+    CHECK(!c.compress());
+    c.endSegment();
+    c.endBlock();
+    Output restored;
+    decompress(&archive, &restored);
+    CHECK(restored.data == text.data);
+  }
+  for (int level : {-1, 0, 4, 1000000}) {
+    Compressor c;
+    StringBuffer archive;
+    c.setOutput(&archive);
+    try {
+      c.startBlock(level);
+      CHECK(false);
+    } catch (const Failure& e) {
+      CHECK(string(e.what()) == (level < 1 ? "compression level must be at least 1"
+                                          : "compression level too high"));
+    }
+    CHECK(!archive.size());
+  }
+}
+
 void segments() {
   StringBuffer archive, header;
   Compressor c;
@@ -303,6 +367,81 @@ void segments() {
   CHECK(skip.findFilename());
   skip.readComment();
   expectError([&] { skip.decompress(); }, "decompression after skipped segment");
+}
+
+// A loaded PCOMP program persists across calls and segments. OUT, HALT
+// emits 0xff for the end marker, even when the segment has no input.
+void postprocessedSegments() {
+  StringBuffer stream;
+  Compressor c;
+  c.setOutput(&stream);
+  c.startBlock("comp 0 0 0 0 0 hcomp halt end", nullptr);
+  const string payloads[] = {"abc", "", string(65536, 'x')};
+  for (size_t i = 0; i < std::size(payloads); ++i) {
+    const auto& payload = payloads[i];
+    Input input(payload);
+    c.setInput(&input);
+    c.startSegment();
+    if (i == 0) c.postProcess("\x39\x38", 2);
+    CHECK(!c.compress());
+    SHA1 expected;
+    expected.write(payload.data(), payload.size());
+    expected.put(255);
+    c.endSegment(expected.result());
+  }
+  c.endBlock();
+
+  Decompresser d;
+  d.setInput(&stream);
+  SHA1 hash;
+  d.setSHA1(&hash);
+  CHECK(d.findBlock());
+  for (const auto& payload : payloads) {
+    Output out;
+    d.setOutput(&out);
+    CHECK(d.findFilename());
+    d.readComment();
+    CHECK(d.decompress(0) && out.data.empty());
+    if (!payload.empty()) CHECK(d.decompress(1));
+    while (d.decompress(17)) {}
+    CHECK(out.data == payload + char(255));
+    char checksum[21];
+    d.readSegmentEnd(checksum);
+    CHECK(checksum[0] == 1 && !memcmp(checksum + 1, hash.result(), 20));
+  }
+  CHECK(!d.findFilename() && !d.findBlock());
+}
+
+void transformBoundaries() {
+  // Incompressible prefixes reach the 4096-byte literal limit and cross
+  // the 16 KiB buffer size. Repeated bytes at the end also exercise matches.
+  string data;
+  U32 state = 715;
+  for (int i = 0; i < 16385; ++i) {
+    state = state * 1664525u + 1013904223u;
+    data += char(state >> 24);
+  }
+  data += data;
+  // Concatenated complete block encodings from 53b7731, one digest per method.
+  const struct { const char* method; const char* digest; } cases[] = {
+    {"x0,1,4,0,3,18", "e84176be4c712b90df057d1712bf39d6a7de6ebb"},
+    {"x0,2,4,0,3,18", "521a728e867f4280ce1eaba8e15649819c242833"},
+    {"x0,1,4,0,4,21,1", "af716e3185fc2b4f8b02e17a191eae9c6f2319ed"},
+    {"x0,2,4,0,4,21,1c0,0,511i2", "02de85839a93180db8736ac082edecf0219d1f0c"},
+  };
+  for (const auto& [method, digest] : cases) {
+    SHA1 hash;
+    for (int n : {0, 4095, 4096, 4097, 16383, 16384, 16385, 32770}) {
+      StringBuffer raw, stream;
+      raw.write(data.data(), n);
+      compressBlock(&raw, &stream, method, "data", nullptr, false);
+      hash.write(stream.c_str(), stream.size());
+      Output restored;
+      decompress(&stream, &restored);
+      CHECK(restored.data == data.substr(0, n));
+    }
+    CHECK(hex(hash.result(), 20) == digest);
+  }
 }
 
 void methods() {
@@ -439,7 +578,10 @@ int main(int argc, char** argv) {
     buffers();
     crypto();
     postProcessor();
+    builtinModels();
     segments();
+    postprocessedSegments();
+    transformBoundaries();
     methods();
     language();
     std::cout << "libzpaq contracts passed\n";

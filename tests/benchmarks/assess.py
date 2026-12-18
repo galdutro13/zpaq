@@ -4,7 +4,7 @@ import csv
 from pathlib import Path
 import sys
 
-from build import COMPARISONS, STANDARDS
+from build import COMPARISONS, STANDARDS, reference_for
 from results import metrics, read_series
 
 
@@ -18,6 +18,8 @@ def comparable(metadata):
         for name, case in metadata["cases"].items()
     }
     if "comparison" in metadata:
+        if metadata["reference"] != reference_for(metadata["comparison"]):
+            raise ValueError("wrong reference revision")
         if (metadata["final_power"] != metadata["power"] or
                 any(case["power_after"] != metadata["power"] for case in metadata["cases"].values())):
             raise ValueError("power source changed within the series")

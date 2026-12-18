@@ -13,7 +13,7 @@ namespace zpaq {
 
 // The caller validates a complete field or array before consuming it.
 // Journal fields need not be aligned to their integer width.
-template<std::unsigned_integral T>
+template<zpaq_detail::WireWord T>
 static T takeLE(std::span<const char>& bytes) {
   assert(bytes.size()>=sizeof(T));
   const T value=zpaq_detail::loadWord<T, std::endian::little>(bytes.data());
