@@ -1,0 +1,70 @@
+import random
+
+from support.case import ArchiveCase, REFERENCE, STAMP, DATE, stable
+
+
+class Interoperability(ArchiveCase):
+    def test_cross_read_and_encoding(self):
+        data = (b"zpaq archive\n" + bytes(range(256))) * 25
+        self.put("f", data)
+        for method in ("0", "1", "2", "3", "4", "5", "x0,3ci1", "s0"):
+            streams = []
+            listings = []
+            additions = []
+            extractions = []
+            for i, writer in enumerate((REFERENCE, self.binary)):
+                name = f"case{i}"
+                added = self.call("a", name, "f", "-method", method, "-t1", "-until", DATE, binary=writer)
+                additions.append((stable(added.stdout.decode()).replace(name, "arc"), stable(added.stderr.decode())))
+                archive = self.root / (name + ".zpaq")
+                streams.append(archive.read_bytes())
+                for j, reader in enumerate((REFERENCE, self.binary)):
+                    destination = f"out-{method}-{i}-{j}"
+                    # A streaming listing assigns the command date to its entries.
+                    report = self.call("l", name, "-s-1", "-until", DATE, binary=reader)
+                    if method == "s0":
+                        self.assertIn(b"2020-01-02 23:59:59", report.stdout)
+                    listings.append((stable(report.stdout.decode()).replace(name, "arc"), stable(report.stderr.decode())))
+                    extracted = self.call("x", name, "-to", destination, "-t1", "-until", DATE, binary=reader)
+                    extractions.append((stable(extracted.stdout.decode()).replace(name, "arc").replace(destination, "out"),
+                                        stable(extracted.stderr.decode())))
+                    target = self.root / destination / "f"
+                    self.assertEqual(target.read_bytes(), data)
+                    if method != "s0":
+                        self.assert_file(destination + "/f", data)
+                archive.unlink()
+            self.assertEqual(streams[0], streams[1], method)
+            for observations in (additions, listings, extractions):
+                for current in observations[1:]:
+                    self.assertEqual(observations[0], current, method)
+
+    def test_alternating_updates(self):
+        for direction, (first, second) in enumerate(((REFERENCE, self.binary), (self.binary, REFERENCE))):
+            for key in ((), ("-key", "fake-key")):
+                name = f"series{direction}-{len(key)}"
+                for i, writer in enumerate((first, second, first), 1):
+                    self.put("f", bytes([i]), STAMP + i)
+                    self.call("a", name, "f", "-until", f"2020-01-0{i}", *key, binary=writer)
+                for j, reader in enumerate((REFERENCE, self.binary)):
+                    dest = f"{name}-dest-{j}"
+                    self.call("x", name, "-all", "-to", dest, *key, binary=reader)
+                    for i in range(1, 4):
+                        self.assert_file(f"{dest}/{i:04}/f", bytes([i]), STAMP + i)
+
+    def test_progress(self):
+        # One worker makes the reporting order stable, including carriage returns.
+        data = random.Random(715).randbytes(2 * (1048576 - 4096) + 1)
+        self.put("f", data)
+        observations = []
+        for binary in (REFERENCE, self.binary):
+            added = self.call("a", "large", "f", "-s1", "-m00", "-t1", "-fragment", "4",
+                              "-until", DATE, binary=binary)
+            extracted = self.call("x", "large", "-s1", "-to", "out", "-t1", binary=binary)
+            self.assert_file("out/f", data)
+            for result in (added, extracted):
+                progress = stable(result.stdout.decode())
+                self.assertIn("% <eta> \r", progress)
+                observations.append((progress, stable(result.stderr.decode())))
+            (self.root / "out/f").unlink()
+            (self.root / "large.zpaq").unlink()
+        self.assertEqual(observations[:2], observations[2:])

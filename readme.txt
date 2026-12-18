@@ -11,59 +11,47 @@ compression. zpaq uses a self-describing compressed format to allow
 for future improvements without breaking compatibility with older
 versions of the program. Contents:
 
-File            Ver.   Description
------------     ----   -----------
-zpaq.exe        7.15   Archiver, 32 bit Windows XP or later.
-zpaq64.exe      7.15   Archiver, 64 bit Windows XP or later.
-zpaq.cpp        7.15   zpaq source code.
-zpaq.pod        7.12   zpaq man page in pod2man format.
-libzpaq.h       7.12   libzpaq API documentation and header.
-libzpaq.cpp     7.15   libzpaq API source code.
-Makefile               To compile in Linux: make {install|check|clean}
-COPYING                Unlicense.
+This tree contains the modular sources of ZPAQ 7.15. The public library
+header is libzpaq.h. The command-line front end, archive services, platform
+adapters and library are in src/cli, src/archive, src/platform and
+src/libzpaq respectively. The command reference is zpaq.pod.
 
 All versions of this software can be found at
 http://mattmahoney.net/dc/zpaq.html
 Please report bugs to Matt Mahoney at mattmahoneyfl@gmail.com
 
-Code from divsufsort.c is embedded in libzpaq.cpp.
+The original divsufsort.c section is in third_party/divsufsort/.
 divsufsort.c is (C) 2003-2008 Yuta Mori, MIT license (see source code).
 It is also available from libdivsufsort-lite 2.0 from
 http://code.google.com/p/libdivsufsort/
 All remaining code is public domain. See COPYING.
 
-zpaq.exe can run under either 32 or 64 bit Windows XP or later
-(XP, Vista, 7, 8, 8.1, 10). zpaq64.exe runs only under 64 bit Windows.
-The 32 bit versions default to using at most 2 cores (you can select more)
-and can only use 2 GB memory.
+BUILDING
 
-zpaq is a command line program. For a brief description of the commands,
-type "zpaq" with no arguments. See zpaq.pod for details.
+Run make to build zpaq, libzpaq.a and the manual page. Building the
+manual requires pod2man. The executable and static library can also be
+built individually with make zpaq or make libzpaq.a. Run make install to
+install the executable and manual. PREFIX and DESTDIR are supported.
 
-TO COMPILE
+The Makefile targets Unix-like systems and selects -DNOJIT for non-x86
+compiler targets. Use make clean before changing compiler or flags.
+The tested configuration is macOS arm64 with Apple Clang and -DNOJIT.
+Windows and x86 JIT sources are retained and have no runtime validation
+in this refactoring.
 
-Normally you can use "make" to compile for Unix, Linux, or Mac OS/X
-or compile like this:
+Applications include libzpaq.h, supply libzpaq::error and link against
+libzpaq.a. See tests/contract/library.cpp for a consumer example.
 
-  g++ -O3 -march=native -Dunix zpaq.cpp libzpaq.cpp -pthread -o zpaq
+TESTING
 
-To compile for non x86 or x86-64 hardware use option -DNOJIT
-Some compilers complain about "-march=native" option. If so, take it out.
+Run make check for integration, regression, contract and interoperability
+tests. This requires Python 3.9+, a C++11 compiler for the consumers,
+and the Git object for 9ab539f. Clang and its LLVM tools are used by
+make coverage, make coverage-reference and make check-sanitize.
 
-zpaq for Windows was compiled with g++ 6.1.0 from
-http://files.1f0.de/mingw/mingw-w64-gcc-6.1-stable-r20.7z as follows:
-
-  86_64-w64-mingw32-g++ -O3 -s -m64 -msse2 -static zpaq.cpp libzpaq.cpp -o zpaq64
-                    g++ -O3 -s -m32 -msse2 -static zpaq.cpp libzpaq.cpp -o zpaq
-
-To compile using Visual Studio:
-(tested with ver. 10.0 (2010), cl version 16.00.30319.01 for 80x86)
-
-  cl /O2 /EHsc zpaq.cpp libzpaq.cpp advapi32.lib
-
-To generate a man page in Linux or Cygwin:
-
-  pod2man zpaq.pod > zpaq.man
+See docs/architecture/README.md for module boundaries,
+docs/behavior/README.md for the behavior matrix and
+docs/testing/README.md for test commands and results.
 
 Options have the following meanings:
 

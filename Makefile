@@ -1,36 +1,82 @@
-CXX=g++
-CPPFLAGS+=-Dunix
-# CPPFLAGS+=NOJIT
+CXX?=g++
+INCLUDES=-I. -Isrc
+PLATFORM_FLAGS=-Dunix
+ifeq (,$(filter i%86 x86_64 amd64,$(firstword $(subst -, ,$(shell $(CXX) -dumpmachine)))))
+PLATFORM_FLAGS+=-DNOJIT
+endif
 CXXFLAGS=-O3 -march=native
 PREFIX=/usr/local
 BINDIR=$(PREFIX)/bin
 MANDIR=$(PREFIX)/share/man
+PYTHON=python3
 
-all: zpaq zpaq.1
+BUILD=build/release
+BIN=zpaq
+LIB=libzpaq.a
+APP_SRC=$(wildcard src/cli/*.cpp src/platform/*.cpp src/archive/*.cpp)
+LIB_SRC=$(wildcard src/libzpaq/*.cpp) third_party/divsufsort/divsufsort.cpp
+APP_OBJ=$(addprefix $(BUILD)/,$(APP_SRC:.cpp=.o))
+LIB_OBJ=$(addprefix $(BUILD)/,$(LIB_SRC:.cpp=.o))
+CONTRACT=$(BUILD)/library-contract
+ARCHIVE_TEST=$(BUILD)/archive-contract
+ARCHIVE_DEPS=$(filter $(BUILD)/src/platform/%,$(APP_OBJ)) \
+    $(addprefix $(BUILD)/src/archive/,io.o journal.o reader.o selection.o deduplication.o)
+REF=build/reference/zpaq
 
-libzpaq.o: libzpaq.cpp libzpaq.h
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ -c libzpaq.cpp
+.PHONY: all install clean check check-characterization check-regression check-contract \
+        check-compat coverage coverage-reference check-sanitize
+all: $(BIN) zpaq.1
 
-zpaq.o: zpaq.cpp libzpaq.h
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -o $@ -c zpaq.cpp -pthread
+$(BUILD)/%.o: %.cpp Makefile
+	@mkdir -p $(@D)
+	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) -MMD -MP -pthread -c $< -o $@
 
-zpaq: zpaq.o libzpaq.o
-	$(CXX) $(LDFLAGS) -o $@ zpaq.o libzpaq.o -pthread
+-include $(APP_OBJ:.o=.d) $(LIB_OBJ:.o=.d)
+
+$(LIB): $(LIB_OBJ)
+	$(RM) $@
+	$(AR) rcs $@ $^
+
+$(BIN): $(APP_OBJ) $(LIB)
+	$(CXX) $(LDFLAGS) -o $@ $^ -pthread
 
 zpaq.1: zpaq.pod
 	pod2man $< >$@
 
-install: zpaq zpaq.1
+install: all
 	install -m 0755 -d $(DESTDIR)$(BINDIR)
-	install -m 0755 zpaq $(DESTDIR)$(BINDIR)
+	install -m 0755 $(BIN) $(DESTDIR)$(BINDIR)/zpaq
 	install -m 0755 -d $(DESTDIR)$(MANDIR)/man1
 	install -m 0644 zpaq.1 $(DESTDIR)$(MANDIR)/man1
 
 clean:
-	rm -f zpaq.o libzpaq.o zpaq zpaq.1 archive.zpaq zpaq.new
+	$(RM) -r build/release build/coverage build/coverage-reference build/coverage-smoke build/sanitize build/reference
+	$(RM) zpaq libzpaq.a zpaq.1
 
-check: zpaq
-	./zpaq add archive.zpaq zpaq
-	./zpaq extract archive.zpaq zpaq -to zpaq.new
-	cmp zpaq zpaq.new
-	rm archive.zpaq zpaq.new
+$(REF): tests/support/reference.py
+	$(PYTHON) $<
+
+$(CONTRACT): tests/contract/library.cpp libzpaq.h $(LIB)
+	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) -std=c++11 $(LDFLAGS) $< $(LIB) -o $@
+
+check-characterization check-regression: $(BIN)
+	$(PYTHON) tests/run.py --binary $(BIN) $(@:check-%=%)
+
+$(ARCHIVE_TEST): tests/contract/archive.cpp $(ARCHIVE_DEPS) $(LIB)
+	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) -std=c++11 $(LDFLAGS) -pthread $^ -o $@
+
+check-contract: $(CONTRACT) $(ARCHIVE_TEST) $(BIN)
+	$(CONTRACT)
+	$(if $(ZPAQ_ARCHIVE_PROFILE),LLVM_PROFILE_FILE="$(ZPAQ_ARCHIVE_PROFILE)") $(ARCHIVE_TEST)
+	$(PYTHON) tests/run.py --binary $(BIN) contract
+
+check-compat: $(BIN) $(REF)
+	$(PYTHON) tests/run.py --binary $(BIN) compatibility
+
+check: check-characterization check-regression check-contract check-compat
+
+coverage-reference: $(REF)
+	$(PYTHON) tests/support/baseline.py
+
+coverage check-sanitize: $(REF)
+	$(PYTHON) tests/support/instrument.py $@

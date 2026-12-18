@@ -1,0 +1,13 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "x",
+    "data",
+    "-t1",
+    "-to",
+    "recovered"
+  ],
+  "exit": 1,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\ndata.zpaq: 2 versions, 2 files, 2 fragments, 0.001585 MB\nExtracting 0.000039 MB in 2 files -threads 1\n[1..1] -> 31\n[2..2] -> 32\n> recovered/b\n",
+  "stderr": "Job 1: fragment 1 size 19 checksum failed\nJob 1: skipping [1..1] at 104: bad checksum\n\nFailed (extracted/total fragments, file):\n0/1 recovered/a\n\nExtracted 1 of 2 files OK (1 errors) using 0.000 MB x 1 threads\n<time> seconds (with warnings)\n"
+}

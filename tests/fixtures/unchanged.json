@@ -1,0 +1,15 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "a",
+    "arc",
+    "a",
+    "b",
+    "-t1",
+    "-until",
+    "2020-01-03"
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\narc.zpaq -until 20200103235959: 1 versions, 2 files, 1 fragments, 0.000797 MB\nUpdating arc.zpaq at offset 797 + 0\nAdding 0.000000 MB in 0 files -method 14 -threads 1 at 2020-01-03 23:59:59.\n0 +added, 0 -removed.\ntruncating archive from 901 to 797\n",
+  "stderr": "\n0.000797 + (0.000000 -> 0.000000 -> 0.000000) = 0.000797 MB\n<time> seconds (all OK)\n"
+}

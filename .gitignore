@@ -5,3 +5,8 @@
 zp
 unzp
 zpaq
+
+/build/
+/zpaq.1
+/libzpaq.a
+__pycache__/

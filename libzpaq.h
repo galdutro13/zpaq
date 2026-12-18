@@ -12,7 +12,7 @@ services using the ZPAQ level 2 format as described in
 http://mattmahoney.net/zpaq/
 
 An application wishing to use these services should #include "libzpaq.h"
-and link to libzpaq.cpp (and advapi32.lib in Windows/VC++).
+and link with libzpaq.a (and advapi32.lib in Windows/VC++).
 libzpaq recognizes the following options:
 
   -DDEBUG   Turn on assertion checks (slower).

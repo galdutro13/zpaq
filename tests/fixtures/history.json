@@ -1,0 +1,13 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "list",
+    "arc",
+    "-all",
+    "2",
+    "-s-1"
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\narc.zpaq: 2 versions, 4 files, 3 fragments, 0.001635 MB\n\n- 2020-01-02 23:59:59           12       01/ +2 -0 -> 797 1-1\n- 2020-01-01 00:00:00            6  0644 01/a 1\n- 2020-01-01 00:00:00            6  0644 01/b 1\n- 2020-01-04 01:02:03            9       02/ +2 -1 -> 838 2-3\n- 2020-01-01 00:00:05            6  0644 02/a 2\n-                                0       02/b\n- 2020-01-01 00:00:00            3  0644 02/c 3\n\n0.000021 MB of 0.000021 MB (6 files) shown\n  -> 0.000015 MB (4 refs to 3 of 3 frags) after dedupe\n  -> 0.001635 MB compressed.\n",
+  "stderr": "<time> seconds (all OK)\n"
+}

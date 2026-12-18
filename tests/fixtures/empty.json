@@ -1,0 +1,10 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "l",
+    ""
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\n\n\n0.000000 MB of 0.000000 MB (0 files) shown\n  -> 0.000000 MB (0 refs to 0 of 0 frags) after dedupe\n  -> 0.000000 MB compressed.\n",
+  "stderr": "<time> seconds (all OK)\n"
+}

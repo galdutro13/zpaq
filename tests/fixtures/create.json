@@ -1,0 +1,17 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "add",
+    "arc",
+    "f",
+    "-method",
+    "1",
+    "-threads",
+    "1",
+    "-until",
+    "2020-01-02"
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\nCreating arc.zpaq at offset 0 + 0\nAdding 0.000006 MB in 1 files -method 14 -threads 1 at 2020-01-02 23:59:59.\n+ f 6\n[1..1] 18 -method 14,6,0\n1 +added, 0 -removed.\n",
+  "stderr": "\n0.000000 + (0.000006 -> 0.000006 -> 0.000786) = 0.000786 MB\n<time> seconds (all OK)\n"
+}

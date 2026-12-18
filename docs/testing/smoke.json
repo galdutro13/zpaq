@@ -1,0 +1,53 @@
+{
+  "cli": {
+    "lines": {
+      "covered": 1356,
+      "total": 2444,
+      "percent": 55.48
+    },
+    "branches": {
+      "covered": 623,
+      "total": 1712,
+      "percent": 36.39
+    },
+    "functions": {
+      "covered": 73,
+      "total": 91,
+      "percent": 80.22
+    }
+  },
+  "library": {
+    "lines": {
+      "covered": 1258,
+      "total": 3252,
+      "percent": 38.68
+    },
+    "branches": {
+      "covered": 833,
+      "total": 2048,
+      "percent": 40.67
+    },
+    "functions": {
+      "covered": 124,
+      "total": 196,
+      "percent": 63.27
+    }
+  },
+  "divsufsort": {
+    "lines": {
+      "covered": 1,
+      "total": 1208,
+      "percent": 0.08
+    },
+    "branches": {
+      "covered": 2,
+      "total": 1038,
+      "percent": 0.19
+    },
+    "functions": {
+      "covered": 0,
+      "total": 37,
+      "percent": 0.0
+    }
+  }
+}

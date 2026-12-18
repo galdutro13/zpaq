@@ -1,0 +1,10 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "list",
+    "missing"
+  ],
+  "exit": 2,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\n",
+  "stderr": "missing.zpaq: No such file or directory\nzpaq error: missing.zpaq\n<time> seconds (with errors)\n"
+}

@@ -1,0 +1,16 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "l",
+    "data",
+    "a",
+    "b",
+    "extra",
+    "-force",
+    "-not",
+    "="
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\ndata.zpaq: 1 versions, 2 files, 1 fragments, 0.000797 MB\n3 external files.\n\n# 2020-01-01 00:00:00            6  0644 a\n+ 2020-01-01 00:00:00            6  0644 a\n+ 2020-01-01 00:00:00            6  0644 extra\n\n0.000018 MB of 0.000012 MB (2 files) shown\n  -> 0.000006 MB (2 refs to 1 of 1 frags) after dedupe\n  -> 0.000797 MB compressed.\n1 =same, 1 #different, 2 +external, 0 -internal\n",
+  "stderr": "<time> seconds (all OK)\n"
+}

@@ -1,0 +1,53 @@
+# Validação da refatoração
+
+A referência local é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
+
+## Reprodução
+
+| Comando | Resultado |
+|---|---|
+| `make clean && make -j4` | Compila o executável, a biblioteca estática e o manual. A limpeza remove somente produtos de compilação e teste conhecidos |
+| `make check` | Executa os quatro grupos abaixo. A primeira comparação reconstrói a referência usando o Git local |
+| `make check-characterization` | Seis testes de fluxos completos e referências estáveis |
+| `make check-regression` | Dez testes de regressões históricas, cenários de falha, limites e concorrência |
+| `make check-contract` | Quatro testes da CLI e dois executáveis C++ de contrato, um consumidor público e outro de interfaces internas |
+| `make check-compat` | Três testes diferenciais, incluindo a matriz de leitura cruzada e a atualização alternada |
+| `make coverage-reference` | Executa o teste legado isoladamente e depois toda a suíte aplicável ao código original, incluindo o consumidor público |
+| `make coverage` | Reconstrói o perfil instrumentado do código modular, executa a suíte e verifica os pisos de linhas e ramos |
+| `make check-sanitize` | Roda a mesma suíte com AddressSanitizer e UndefinedBehaviorSanitizer, interrompendo a execução que detectar um erro |
+
+Os testes usam a biblioteca padrão de Python 3.9 ou posterior. Os consumidores de teste usam C++11. A comparação histórica exige que o objeto do Git esteja presente localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar compiladores ou flags, executar `make clean` antes da nova compilação.
+
+Cada cenário da CLI usa um diretório temporário próprio, sem expansão por shell, e limita cada processo a 90 segundos. A suíte usa senhas de teste. A configuração de referência faz uma extração local dos fontes, sem checkout da árvore de trabalho e sem download. Os [arquivos de referência](../../tests/fixtures/README.md) ficam separados dos resultados gerados. Nenhum alvo do Makefile os atualiza.
+
+## Cobertura registrada
+
+Os valores de cada célula são percentuais de **linhas / ramos**. A primeira coluna reproduz o teste antigo com a mesma forma de contagem usada nas demais medições.
+
+| Código | [Teste legado](smoke.json) | [Antes de mover os fontes](original.json) | [Suíte final sobre 7.15](reference.json) | [Modular](final.json) |
+|---|---:|---:|---:|---:|
+| CLI, plataforma e arquivamento | 55,48 / 36,39 | 91,98 / 78,56 | 91,98 / 78,56 | **93,13 / 79,46** |
+| Biblioteca e cabeçalho público | 38,68 / 40,67 | 92,25 / 82,34 | 92,50 / 82,39 | **92,47 / 82,31** |
+| divsufsort | 0,08 / 0,19 | 58,36 / 47,11 | 58,36 / 47,11 | 58,33 / 47,01 |
+
+A avaliação preliminar com `llvm-cov report` sobre o teste antigo havia registrado 38,00% das linhas e 32,25% dos ramos no agregado, incluindo a dependência de terceiros. A tabela usa registros LCOV por área. O total de linhas e ramos pode variar entre compilações por causa da instanciação de métodos inline, das expansões de macros e da reorganização dos fontes. O teste legado também compacta o próprio executável, cujo conteúdo varia com a compilação.
+
+Os pisos obrigatórios são **80% de linhas e 65% de ramos em cada área própria**. Na primeira medição completa, ambos foram atingidos antes da decomposição. A versão final cobriu 2.291 de 2.460 linhas e 1.346 de 1.694 ramos da aplicação, além de 3.009 de 3.254 linhas e 1.684 de 2.046 ramos da biblioteca. Foram exercitadas 111 de 112 funções da aplicação e 197 de 198 da biblioteca. As duas funções sem execução foram `OutputFile::put` e `LZBuffer::get`. Os caminhos testados usam operações em bloco.
+
+### Como interpretar os relatórios
+
+O [gerador](../../tests/support/report.py) agrupa perfis de cada executável separadamente e faz a união por localização de linha, identificação de ramo ou nome de função no arquivo. Isso evita somar novamente código exercitado tanto pela CLI quanto pelos consumidores. Os perfis de teste usam `-O0 -g`. A comparação funcional também roda com a configuração de distribuição `-O3 -march=native`.
+
+O cálculo inclui os cabeçalhos próprios e os ramos sem execução. Fontes dos testes e cabeçalhos do sistema ficam fora do produto medido. A dependência de terceiros é identificada pelo intervalo 4658–6435 do arquivo original ou pelo diretório dedicado na versão modular. Ela tem métricas próprias. As condicionais excluídas pelo pré-processador não integram o código compilado.
+
+Os resultados locais ficam em `build/coverage`, `build/coverage-reference` e `build/coverage-smoke`. Cada diretório contém um resumo JSON, os registros LCOV em `coverage.info`, um inventário combinado em `uncovered.txt` e páginas HTML por executável em `html`. Os quatro JSON desta pasta são registros da execução observada, mantidos separadamente das novas medições.
+
+## Evidências e limites
+
+- Os 23 testes Python e os dois programas C++ passaram no código modular, inclusive nas execuções instrumentadas. A versão original passou nos 23 testes e no consumidor público. O consumidor interno verifica as novas fronteiras e só se aplica à versão modular.
+- A [matriz de comportamentos](../behavior/README.md) associa cada cenário crítico e contrato especificado à sua verificação. Não houve divergência pendente na comparação após fixar a data de consulta do streaming. O teste de progresso mantém percentuais, ordem e retornos de carro e normaliza apenas o tempo estimado.
+- As etapas de plataforma e CLI, estado e leitura, operações e biblioteca passaram pela suíte, pelos pisos de cobertura e pelos sanitizadores. Nenhuma ocorrência de ASan ou UBSan apareceu nos cenários executados, na referência ou no produto final.
+- Um consumidor compilado com o cabeçalho de 9ab539f foi ligado à nova biblioteca e executado com sucesso. O teste cobre compatibilidade de uso da API neste ambiente. A única diferença em `libzpaq.h` é uma linha de documentação.
+- Uma instalação de teste com `DESTDIR` temporário confirmou os bytes e os modos 0755 do executável e 0644 do manual. O corpo de divsufsort e seu aviso de licença foram conferidos byte a byte com o trecho de 9ab539f.
+- Uma compilação adicional com `-Wall -Wextra` reencontrou o aviso de subtração de ponteiro nulo no cálculo de alinhamento em `libzpaq.h` e parâmetros não usados. Esses avisos também ocorrem no código original. O cálculo foi preservado.
+- Windows, Linux e execução JIT x86 permanecem sem validação de execução. Os testes concorrentes verificam resultados e término nos cenários especificados. Não esgotam todos os escalonamentos possíveis.

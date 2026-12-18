@@ -1,0 +1,39 @@
+# Comportamento observado na versão 7.15
+
+A referência é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. O [manual](../../zpaq.pod) descreve o uso esperado. Os testes preservam o que o executável e a biblioteca originais produziram no macOS ARM64 com o interpretador ZPAQL.
+
+## Particularidades preservadas
+
+| Operação | Resultado observado | Evidência |
+|---|---|---|
+| Executar sem argumentos | Ajuda em stdout, stderr vazio, código 1, sem linha de duração | [help.json](../../tests/fixtures/help.json) |
+| Listar um arquivo inexistente | Diagnóstico em stderr, código 2 | [missing.json](../../tests/fixtures/missing.json) |
+| Adicionar apenas um caminho inexistente a um arquivo novo | Diagnóstico em stderr, código 0 e remoção do arquivo vazio | [add-missing.json](../../tests/fixtures/add-missing.json) |
+| Adicionar sem mudanças a um arquivo local | A transação vazia é truncada e os bytes anteriores permanecem iguais | [unchanged.json](../../tests/fixtures/unchanged.json) |
+| Comparar conteúdo alterado, com data, tamanho e permissões iguais | A comparação padrão pode indicar igualdade. A comparação com `-force` lê os dados e indica diferença | [compare.json](../../tests/fixtures/compare.json) |
+| Listar streaming | A data de cada entrada é a data da consulta. Usar `-until` com uma data fixa torna o valor reproduzível | `test_cross_read_and_encoding` |
+| Extrair com `-test` | Verifica os dados e preserva os arquivos no cenário comum | `test_existing_output_and_test_only` |
+| Extrair com `-test -index idx.zpaq` | Cria o índice no disco. O manual descreve ausência de escrita nessa combinação | [test-index.json](../../tests/fixtures/test-index.json) e [index.zpaq](../../tests/fixtures/index.zpaq) |
+| Extrair dois blocos com o primeiro danificado | Registra falha do checksum, recupera o arquivo íntegro do outro bloco e retorna 1 | [recovery.json](../../tests/fixtures/recovery.json) |
+
+Esses resultados servem como referência de compatibilidade. Qualquer correção funcional precisa ter seu efeito avaliado separadamente, em especial para automações que dependam dos códigos de saída ou da ausência de escrita.
+
+## Matriz de rastreabilidade
+
+Os identificadores correspondem aos testes executáveis. As verificações de saída comparam os canais separadamente. Os testes de arquivos verificam também os efeitos no disco.
+
+| Área e risco | Comportamento protegido | Testes |
+|---|---|---|
+| [Contrato da CLI](../../tests/contract/test_cli.py) | Ajuda, opções desconhecidas, argumentos inválidos, nomes de comandos, extensão implícita, destino vazio e códigos de saída | `test_usage`, `test_invalid_parameters`, `test_aliases_and_extension`, `test_missing_and_empty` |
+| [Árvores e seleção](../../tests/characterization/test_workflows.py) | Binários, textos, arquivos vazios, espaços, Unicode, diretórios vazios, permissões, datas, links simbólicos ignorados, precedência de exclusões e renomeação | `test_tree_and_selection` |
+| [Histórico](../../tests/characterization/test_workflows.py) | Adição, atualização, exclusão, restauração por data e versão positiva ou negativa, todas as versões, truncamento, reutilização dos fragmentos e alteração só de atributos | `test_history`, `test_dedup_comparison_and_force` |
+| [Operações especiais](../../tests/characterization/test_workflows.py) | Seleção e cópia integral, índices, arquivos multipartes equivalentes à concatenação, senha ausente ou incorreta e recriptografia | `test_repack_and_index`, `test_multipart`, `test_keys` |
+| [Regressões históricas](../../tests/regression/test_archives.py) | Cópia do próprio executável, primeiro segmento sem nome (3627de3), índice criptografado por partes (0fd0499), múltiplos segmentos e formatos incompatíveis | `test_original_smoke`, `test_unnamed_first_segment`, `test_encrypted_remote_parts`, `test_streaming` |
+| [Proteção de dados](../../tests/regression/test_archives.py) | Arquivos existentes, sobrescrita explícita, teste sem extração, geração de índice, transação incompleta, truncamento, recuperação parcial e checksum | `test_existing_output_and_test_only`, `test_test_with_index_still_writes`, `test_interrupted_transaction`, `test_corrupt_and_partial_recovery` |
+| [Limites e concorrência](../../tests/regression/test_archives.py) | Fronteiras de fragmentos e buffers, vários blocos, saída binária e conteúdo idênticos com uma e três threads | `test_fragment_limits`, `test_blocks_and_threads` |
+| [Interoperabilidade](../../tests/compatibility/test_interop.py) | Métodos 0 a 5, BWT explícita e streaming, quatro combinações de escritor e leitor, dois sentidos de atualização incremental, com e sem senha, percentuais de progresso e retornos de carro | `test_cross_read_and_encoding`, `test_alternating_updates`, `test_progress` |
+| [Biblioteca](../../tests/contract/library.cpp) | Transportes padrão, EOF, leituras parciais, limites de memória, alinhamento, callback de erro, SHA-1, SHA-256, AES-CTR, Scrypt e derivação de chave | `buffers`, `crypto` |
+| [Formato e interpretação](../../tests/contract/library.cpp) | Segmentos, cabeçalhos, comentários, checksums, hook externo de estatísticas, leitura parcial, LZ77, BWT, E8E9, operandos ZPAQL, saltos e erros de compilação e execução | `segments`, `methods`, `language` |
+| [Fronteiras internas](../../tests/contract/archive.cpp) | Filtros, arquivos multipartes, conversão de datas, colisões de prefixo, crescimento do índice, posição de leitura e bytes do cabeçalho C | `selection`, `fragments`, `journal` |
+
+O caso `a+= 128` inclui o byte superior do resultado. Isso documenta o valor esperado pelo interpretador para o defeito histórico do commit 9ab539f. A verificação da montagem x86 permanece fora do ambiente testado.

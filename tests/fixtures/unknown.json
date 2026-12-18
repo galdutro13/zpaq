@@ -1,0 +1,11 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "list",
+    "a",
+    "-unknown"
+  ],
+  "exit": 1,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\nUnknown option ignored: -unknown\nUsage: zpaq command archive[.zpaq] files... -options...\nFiles... may be directory trees. Default is the whole archive.\nUse * or ???? in archive name for multi-part or \"\" for empty.\nCommands:\n   a  add         Append files to archive if dates have changed.\n   x  extract     Extract most recent versions of files.\n   l  list        List or compare external files to archive by dates.\nOptions:\n  -all [N]        Extract/list versions in N [4] digit directories.\n  -f -force       Add: append files if contents have changed.\n                  Extract: overwrite existing output files.\n                  List: compare file contents instead of dates.\n  -index F        Extract: create index F for archive.\n                  Add: create suffix for archive indexed by F, update F.\n  -key X          Create or access encrypted archive with password X.\n  -mN  -method N  Compress level N (0..5 = faster..better, default 1).\n  -noattributes   Ignore/don't save file attributes or permissions.\n  -not files...   Exclude. * and ? match any string or char.\n       =[+-#^?]   List: exclude by comparison result.\n  -only files...  Include only matches (default: *).\n  -repack F [X]   Extract to new archive F with key X (default: none).\n  -sN -summary N  List: show top N sorted by size. -1: show frag IDs.\n                  Add/Extract: if N > 0 show brief progress.\n  -test           Extract: verify but do not write files.\n  -tN -threads N  Use N threads (default: 0 = <cpu> cores).\n  -to out...      Rename files... to out... or all to out/all.\n  -until N        Roll back archive to N'th update or -N from end.\n  -until <now>  Set date, roll back (UT, default time: 235959).\n",
+  "stderr": ""
+}

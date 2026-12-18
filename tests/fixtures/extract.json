@@ -1,0 +1,14 @@
+{
+  "revision": "9ab539f644e364f0d92e2918b90ce2534c75653f",
+  "args": [
+    "x",
+    "arc",
+    "f",
+    "-to",
+    "restored",
+    "-t1"
+  ],
+  "exit": 0,
+  "stdout": "zpaq v7.15 journaling archiver, compiled <date>\narc.zpaq: 1 versions, 1 files, 1 fragments, 0.000786 MB\nExtracting 0.000006 MB in 1 files -threads 1\n[1..1] -> 18\n> restored\n",
+  "stderr": "<time> seconds (all OK)\n"
+}

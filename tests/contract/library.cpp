@@ -1,0 +1,302 @@
+// Independent consumer of the public header. NDEBUG is enabled in release builds.
+#include "libzpaq.h"
+#include <iostream>
+#include <stdexcept>
+#include <string>
+
+using namespace libzpaq;
+using std::string;
+
+struct Failure: std::runtime_error {
+  explicit Failure(const char* message): std::runtime_error(message) {}
+};
+void libzpaq::error(const char* message) { throw Failure(message); }
+
+// The public header leaves this optional diagnostic hook to the application.
+int libzpaq::Predictor::stat(int x) { return isModeled() ? x : 0; }
+
+#define CHECK(condition) do { if (!(condition)) throw std::runtime_error( \
+    string(__FILE__) + ":" + std::to_string(__LINE__) + ": " #condition); } while (0)
+
+template<class F> void expectError(F operation, const char* reason) {
+  try { operation(); }
+  catch (const Failure& e) {
+    CHECK(string(e.what()).find(reason) != string::npos);
+    return;
+  }
+  throw std::runtime_error(string("Missing error: ") + reason);
+}
+
+string bytes(const StringBuffer& b) {
+  return b.size() ? string(b.c_str(), b.size()) : string();
+}
+
+string hex(const char* data, int size) {
+  const char* digits = "0123456789abcdef";
+  string result;
+  for (int i = 0; i < size; ++i) {
+    result += digits[U8(data[i]) >> 4];
+    result += digits[data[i] & 15];
+  }
+  return result;
+}
+
+struct Input: Reader {
+  string data;
+  size_t pos;
+  explicit Input(string s): data(s), pos(0) {}
+  int get() { return pos < data.size() ? U8(data[pos++]) : -1; }
+};
+struct Output: Writer {
+  string data;
+  void put(int c) { data += char(c); }
+};
+
+void buffers() {
+  Input in(string("A\0\xff", 3));
+  char buf[8];
+  CHECK(in.read(buf, 0) == 0 && in.read(buf, 2) == 2);
+  CHECK(in.read(buf + 2, 6) == 1 && in.get() == -1);
+  Output out;
+  out.write(buf, 3);
+  CHECK(out.data == in.data);
+  CHECK(toU16(buf + 1) == 65280);
+  StringBuffer a, b(512);
+  a.write(buf, 3);
+  CHECK(a.get() == 'A' && a.remaining() == 2);
+  CHECK(a.read(0, 1) == 1 && a.get() == 255 && a.get() == -1);
+  a.resize(1);
+  CHECK(a.remaining() == 0);
+  b.setLimit(513);
+  for (int i = 0; i < 513; ++i) b.put(i);
+  a.swap(b);
+  CHECK(a.size() == 513 && b.size() == 1 && a.data()[512] == 0);
+  expectError([&] { a.put(0); }, "StringBuffer overflow");
+  a.reset();
+  CHECK(!a.data() && !a.size());
+  Array<U32> words(2, 3);
+  CHECK(words.size() == 16 && uintptr_t(&words[0]) % 64 == 0);
+  words(17) = 3;
+  CHECK(words[1] == 3);
+  words.resize(2);
+  CHECK(!words[1] && words.isize() == 2);
+  expectError([&] { words.resize(size_t(-1), 1); }, "Array too big");
+}
+
+void crypto() {
+  SHA1 sha;
+  SHA256 sha256;
+  for (int i = 0; i < 3; ++i) { sha.put("abc"[i]); sha256.put("abc"[i]); }
+  CHECK(sha.size() == 3 && sha256.usize() == 3);
+  CHECK(hex(sha.result(), 20) == "a9993e364706816aba3e25717850c26c9cd0d89d");
+  CHECK(hex(sha256.result(), 32) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+  CHECK(!sha.usize() && !sha256.size());
+  CHECK(hex(sha.result(), 20) == "da39a3ee5e6b4b0d3255bfef95601890afd80709");
+  string letters(1000000, 'a');
+  sha.write(letters.data(), 1);
+  sha.write(letters.data()+1, 999999);
+  CHECK(hex(sha.result(), 20) == "34aa973cd4c4daa4f61eeb2bdbad27316534016f");
+  // AES known-answer tests, FIPS 197.
+  char key[32], zero[32] = {};
+  for (int i = 0; i < 32; ++i) key[i] = i;
+  const char* expected[] = {"69c4e0d86a7b0430d8cdb78070b4c55a", "dda97ca4864cdfe06eaf70a0ec0d7191",
+                            "8ea2b7ca516745bfeafc49904b496089"};
+  for (int i = 0; i < 3; ++i) {
+    AES_CTR aes(key, 16 + i*8);
+    unsigned char block[16];
+    aes.encrypt(0x00112233, 0x44556677, 0x8899aabb, 0xccddeeff, block);
+    CHECK(hex((const char*)block, 16) == expected[i]);
+  }
+  AES_CTR ctr(key, 32, key);
+  char data[32] = {};
+  ctr.encrypt(data, 32, 0);
+  CHECK(memcmp(data, zero, 32) != 0);
+  ctr.encrypt(data, 7, 0);
+  ctr.encrypt(data + 7, 25, 7);
+  CHECK(memcmp(data, zero, 32) == 0);
+  char derived[64];
+  scrypt("", 0, "", 0, 16, 1, 1, derived, 64);
+  CHECK(hex(derived, 64) == "77d6576238657b203b19ca42c18a0497f16b4844e3074ae8dfdffa3fede21442"
+                            "fcd0069ded0948f8326a753a0fc81f17e8d3e0fb2e0d3628cf35e20c38d18906");
+  stretchKey(derived, zero, zero);
+  CHECK(hex(derived, 32) == "0b10e3a99464e6a097ce40fea4f5f4389e9a44979f0f22d4e251ee8cf8a3991d");
+  libzpaq::random(data, 32);
+  CHECK(data[0] != 'z' && data[0] != '7');
+}
+
+void segments() {
+  StringBuffer archive, header;
+  Compressor c;
+  c.setOutput(&archive);
+  c.setVerify(true);
+  c.writeTag();
+  c.startBlock(1);
+  CHECK(c.stat(7) == 7);
+  c.hcomp(&header);
+  CHECK(!c.pcomp(&header));
+  Input source("abcdef");
+  c.setInput(&source);
+  c.startSegment("file", "note");
+  CHECK(c.compress(3));
+  int64_t n = -1;
+  const char* hash = c.endSegmentChecksum(&n);
+  CHECK(n == 3 && hex(hash, 20) == "a9993e364706816aba3e25717850c26c9cd0d89d");
+  c.startSegment();
+  CHECK(!c.compress());
+  CHECK(c.getSize() == 3);
+  CHECK(hex(c.getChecksum(), 20) == "589c22335a381f122d129225f5c0ba3056ed5811");
+  CHECK(c.getSize() == 0);
+  c.endSegment();
+  c.endBlock();
+  c.writeTag();
+  c.startBlock(header.c_str());
+  c.startSegment("empty");
+  c.endSegment();
+  c.endBlock();
+
+  Decompresser d;
+  StringBuffer name, comment, out, h;
+  d.setInput(&archive);
+  d.setOutput(&out);
+  double memory = 0;
+  CHECK(d.findBlock(&memory) && memory > 0);
+  CHECK(d.stat(8) == 8);
+  d.hcomp(&h);
+  CHECK(bytes(header) == bytes(h));
+  CHECK(d.findFilename(&name) && bytes(name) == "file");
+  d.readComment(&comment);
+  CHECK(bytes(comment) == "note");
+  char checksum[21];
+  CHECK(d.decompress(1) && !d.decompress(5));
+  CHECK(!d.pcomp(&h));
+  d.readSegmentEnd(checksum);
+  CHECK(checksum[0] == 1 && !memcmp(checksum + 1, hash, 20));
+  CHECK(bytes(out) == "abc" && d.findFilename());
+  d.readComment();
+  CHECK(!d.decompress());
+  d.readSegmentEnd(checksum);
+  CHECK(!checksum[0] && bytes(out) == "abcdef");
+  CHECK(!d.findFilename() && d.findBlock() && d.findFilename());
+  d.readComment();
+  d.readSegmentEnd();
+  CHECK(!d.findFilename() && !d.findBlock());
+
+  Input original(bytes(archive));
+  Decompresser skip;
+  skip.setInput(&original);
+  CHECK(skip.findBlock() && skip.findFilename());
+  skip.readComment();
+  skip.readSegmentEnd();
+  CHECK(skip.findFilename());
+  skip.readComment();
+  expectError([&] { skip.decompress(); }, "decompression after skipped segment");
+}
+
+void methods() {
+  string text;
+  for (int i = 0; i < 128; ++i) {
+    text += "A text with words and repeats, 123. ";
+    text += string("\xe8\x12\x12\x00\x00\xe9\x00\xff\xff\xff", 10);
+    text += char(i);
+  }
+  const char* methods[] = {"0", "1", "2", "3", "4", "5", "x0,0", "x0,1,4,0,3,18",
+      "x0,2,4,0,4,21,1c0,0,511i2", "x0,3ci1", "x0,4", "x0,5,4,0,3,18",
+      "x0,6,5,0,3,18", "x0,7ci1", "x0c0,0,255c5,2,255t4,24i1m5s5",
+      "30,80,1", "40,90,2", "50,160,1", "20,0,0"};
+  for (const char* method: methods) {
+    StringBuffer raw, stream;
+    raw.write(text.data(), int(text.size()));
+    compressBlock(&raw, &stream, method, "file", "note", false);
+    Output restored;
+    decompress(&stream, &restored);
+    CHECK(restored.data == text);
+  }
+  const int block = (1<<20) - 4096;
+  Input in(string(block + 1, 'z'));
+  StringBuffer stream;
+  compress(&in, &stream, "00", "name", "metadata");
+  Decompresser d;
+  d.setInput(&stream);
+  for (int i = 0; i < 2; ++i) {
+    StringBuffer name, comment, out;
+    CHECK(d.findBlock() && d.findFilename(&name));
+    d.readComment(&comment);
+    CHECK(bytes(name) == (i ? "" : "name"));
+    CHECK(bytes(comment) == (i ? "1" : "1044480 metadata"));
+    d.setOutput(&out);
+    CHECK(!d.decompress());
+    CHECK(bytes(out) == string(i ? 1 : block, 'z'));
+    char end[21];
+    d.readSegmentEnd(end);
+    CHECK(end[0] == 1 && !d.findFilename());
+  }
+  CHECK(!d.findBlock());
+  Input empty("");
+  Output nothing;
+  compress(&empty, &nothing, "0");
+  CHECK(nothing.data.empty());
+}
+
+string execute(string program, U32 value) {
+  ZPAQL machine, post;
+  string source = "comp 4 4 0 0 0 hcomp " + program + " halt end";
+  Compiler compiler(source.c_str(), 0, machine, post, 0);
+  Output out;
+  machine.inith();
+  machine.output = &out;
+  machine.run(value);
+  machine.flush();
+  return out.data;
+}
+
+void language() {
+  CHECK(execute("a+= 128 out a>>= 8 out", 5) == string("\x85\x00", 2));
+  CHECK(execute("*b= 65 *b<>a out a=*b out", 66) == "AB");
+  CHECK(execute("do out a-- a> 0 while", 3) == string("\3\2\1", 3));
+  CHECK(execute("a== 1 ifl a= 65 elsel a= 66 endif out", 1) == "A");
+  CHECK(execute("a== 1 ifnot a= 65 else a= 66 endif out", 1) == "B");
+  CHECK(execute("a/= 0 out a%= 0 out", 42) == string(2, '\0'));
+  // All register, memory and immediate operands use the same arithmetic.
+  const char* operands[] = {"a","b","c","d","*b","*c","*d"," 3"};
+  const char* ops[] = {"+=", "-=", "*=", "/=", "%=", "&=", "&~", "|=", "^=", "<<=", ">>=", "==", "<", ">"};
+  const int answers[] = {6,0,9,1,0,3,0,3,0,24,0,1,0,0};
+  for (int i = 0; i < 14; ++i) {
+    for (const char* operand: operands) {
+      string code = "b=a c=a d=a *b=a *c=a *d=a a" + string(ops[i]) + operand;
+      if (i >= 11) code += " if a= 1 else a=0 endif";
+      CHECK(execute(code + " out", 3) == string(1, char(answers[i])));
+    }
+  }
+  const char* invalid[][2] = {{"unknown", "unexpected"}, {"a= 256", "number too high"},
+      {"a= -1", "number too low"}, {"a= b", "expected a number"},
+      {"endif", "unmatched IF or DO"}, {"while", "unmatched IF or DO"}};
+  for (const auto& test: invalid)
+    expectError([&] { execute(test[0], 0); }, test[1]);
+  expectError([] { execute("error", 0); }, "ZPAQL execution error");
+  for (const string& bad: {string("zPQ\3\1"), string("zPQ\2\2")}) {
+    Input invalid(bad);
+    Output out;
+    expectError([&] { decompress(&invalid, &out); }, "unsupported");
+  }
+}
+
+int main(int argc, char** argv) {
+  try {
+    if (argc == 2 && string(argv[1]) == "--unnamed") {
+      Input in("unnamed stream");
+      Output out;
+      compress(&in, &out, "0");
+      std::cout << out.data;
+      return 0;
+    }
+    buffers();
+    crypto();
+    segments();
+    methods();
+    language();
+    std::cout << "libzpaq contracts passed\n";
+  } catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+  }
+}
