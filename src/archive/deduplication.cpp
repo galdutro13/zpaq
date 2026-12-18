@@ -73,31 +73,30 @@ bool equalFile(const vector<Fragment>& fragments, FileMap::const_iterator p, con
     return exists(filename);
 
   // compare sizes
-  FP in=fopen(filename, RB);
-  if (in==FPNULL) return false;
-  fseeko(in, 0, SEEK_END);
-  if (ftello(in)!=p->second.size) return fclose(in), false;
+  FileHandle in(filename, RB);
+  if (!in) return false;
+  fseeko(in.get(), 0, SEEK_END);
+  if (ftello(in.get())!=p->second.size) return false;
 
   // compare hashes
-  fseeko(in, 0, SEEK_SET);
+  fseeko(in.get(), 0, SEEK_SET);
   libzpaq::SHA1 sha1;
   const int BUFSIZE=4096;
   char buf[BUFSIZE];
   for (unsigned i=0; i<p->second.ptr.size(); ++i) {
     unsigned f=p->second.ptr[i];
-    if (f<1 || f>=fragments.size() || fragments[f].usize<0) return fclose(in), false;
+    if (f<1 || f>=fragments.size() || fragments[f].usize<0) return false;
     for (int j=0; j<fragments[f].usize;) {
       int n=fragments[f].usize-j;
       if (n>BUFSIZE) n=BUFSIZE;
-      int r=fread(buf, 1, n, in);
-      if (r!=n) return fclose(in), false;
+      int r=fread(buf, 1, n, in.get());
+      if (r!=n) return false;
       sha1.write(buf, n);
       j+=n;
     }
-    if (memcmp(sha1.result(), fragments[f].sha1, 20)!=0) return fclose(in), false;
+    if (memcmp(sha1.result(), fragments[f].sha1, 20)!=0) return false;
   }
-  if (fread(buf, 1, BUFSIZE, in)!=0) return fclose(in), false;
-  fclose(in);
+  if (fread(buf, 1, BUFSIZE, in.get())!=0) return false;
   return true;
 }
 

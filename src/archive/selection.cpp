@@ -3,6 +3,7 @@
 #include "platform/time.h"
 #include "platform/filesystem.h"
 #include "platform/encoding.h"
+#include <memory>
 
 namespace zpaq {
 
@@ -147,9 +148,9 @@ void scanDirectory(const Options& options, FileMap& external, string filename) {
     if (S_ISDIR(sb.st_mode)) {
       addfile(options, external, filename=="/" ? "/" : filename+"/", decimal_time(sb.st_mtime),
               0, 'u'+(int64_t(sb.st_mode)<<8));
-      DIR* dirp=opendir(filename.c_str());
+      std::unique_ptr<DIR, decltype(&closedir)> dirp(opendir(filename.c_str()), closedir);
       if (dirp) {
-        for (dirent* dp=readdir(dirp); dp; dp=readdir(dirp)) {
+        while (auto* dp=readdir(dirp.get())) {
           if (strcmp(".", dp->d_name) && strcmp("..", dp->d_name)) {
             string s=filename;
             if (s!="/") s+="/";
@@ -157,7 +158,6 @@ void scanDirectory(const Options& options, FileMap& external, string filename) {
             scanDirectory(options, external, s);
           }
         }
-        closedir(dirp);
       }
       else
         perror(filename.c_str());

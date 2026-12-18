@@ -28,7 +28,7 @@ All remaining code is public domain. See COPYING.
 
 BUILDING
 
-Run make to build zpaq, libzpaq.a and the manual page. Building the
+Run make with a C++14 compiler to build zpaq, libzpaq.a and the manual page. Building the
 manual requires pod2man. The executable and static library can also be
 built individually with make zpaq or make libzpaq.a. Run make install to
 install the executable and manual. PREFIX and DESTDIR are supported.
@@ -36,22 +36,25 @@ install the executable and manual. PREFIX and DESTDIR are supported.
 The Makefile targets Unix-like systems and selects -DNOJIT for non-x86
 compiler targets. Use make clean before changing compiler or flags.
 The tested configuration is macOS arm64 with Apple Clang and -DNOJIT.
-Windows and x86 JIT sources are retained and have no runtime validation
-in this refactoring.
+Windows, Linux and the x86 JIT have no runtime validation in this cycle.
 
-Applications include libzpaq.h, supply libzpaq::error and link against
-libzpaq.a. See tests/contract/library.cpp for a consumer example.
+Applications can use C++11 or newer to include libzpaq.h, supply
+libzpaq::error and link against libzpaq.a. See tests/contract/library.cpp
+for a consumer example.
 
 TESTING
 
 Run make check for integration, regression, contract and interoperability
-tests. This requires Python 3.9+, a C++11 compiler for the consumers,
-and the Git object for 9ab539f. Clang and its LLVM tools are used by
-make coverage, make coverage-reference and make check-sanitize.
+tests. This requires Python 3.9+ and the Git object for 9ab539f. Clang
+and its LLVM tools are used by make coverage, make coverage-reference,
+make check-sanitize (ASan and UBSan) and make check-tsan (ThreadSanitizer).
+Run make benchmark on macOS to compare optimized builds against the
+modular 519f83c revision. Results are saved under build/bench.
 
 See docs/architecture/README.md for module boundaries,
 docs/behavior/README.md for the behavior matrix and
-docs/testing/README.md for test commands and results.
+docs/testing/README.md for test commands and results. The C++14
+comparison protocol and results are in docs/testing/cpp14/README.md.
 
 Options have the following meanings:
 

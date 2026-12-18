@@ -1,5 +1,6 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "platform/time.h"
+#include <chrono>
 
 namespace zpaq {
 
@@ -7,15 +8,8 @@ int64_t global_start=0;  // set to mtime() at start of main()
 
 // Return relative time in milliseconds
 int64_t mtime() {
-#ifdef unix
-  timeval tv;
-  gettimeofday(&tv, 0);
-  return tv.tv_sec*1000LL+tv.tv_usec/1000;
-#else
-  int64_t t=GetTickCount();
-  if (t<global_start) t+=0x100000000LL;
-  return t;
-#endif
+  using namespace std::chrono;
+  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
 // Convert 64 bit decimal YYYYMMDDHHMMSS to "YYYY-MM-DD HH:MM:SS"

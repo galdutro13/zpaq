@@ -1,0 +1,26 @@
+WARNING: ThreadSanitizer: data race (pid=78337)
+  Read of size 8 at 0x00016f1ba980 by thread T2:
+    #0 zpaq::decompressThread(void*) extract_jobs.cpp:71 (zpaq:arm64+0x100011db0)
+    #1 zpaq::decompressThread(void*) extract_jobs.cpp:11 (zpaq:arm64+0x100011938)
+
+  Previous write of size 8 at 0x00016f1ba980 by thread T1:
+    #0 zpaq::decompressThread(void*) extract_jobs.cpp:71 (zpaq:arm64+0x100011dc4)
+    #1 zpaq::decompressThread(void*) extract_jobs.cpp:11 (zpaq:arm64+0x100011938)
+
+  Location is stack of main thread.
+
+  Thread T2 (tid=1204813, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 zpaq::run(_opaque_pthread_t*&, void* (*)(void*), void*) threads.cpp:8 (zpaq:arm64+0x100004970)
+    #2 zpaq::extract(zpaq::Options const&) extract.cpp:228 (zpaq:arm64+0x10000f98c)
+    #3 zpaq::extract(zpaq::Options const&) extract.cpp:208 (zpaq:arm64+0x10000ebc8)
+    #4 main main.cpp:37 (zpaq:arm64+0x100003c98)
+
+  Thread T1 (tid=1204812, running) created by main thread at:
+    #0 pthread_create <null> (libclang_rt.tsan_osx_dynamic.dylib:arm64e+0x33bac)
+    #1 zpaq::run(_opaque_pthread_t*&, void* (*)(void*), void*) threads.cpp:8 (zpaq:arm64+0x100004970)
+    #2 zpaq::extract(zpaq::Options const&) extract.cpp:228 (zpaq:arm64+0x10000f98c)
+    #3 zpaq::extract(zpaq::Options const&) extract.cpp:208 (zpaq:arm64+0x10000ebc8)
+    #4 main main.cpp:37 (zpaq:arm64+0x100003c98)
+
+SUMMARY: ThreadSanitizer: data race extract_jobs.cpp:71 in zpaq::decompressThread(void*)

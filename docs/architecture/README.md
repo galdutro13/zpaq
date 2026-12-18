@@ -1,6 +1,6 @@
 # Arquitetura do ZPAQ 7.15
 
-O executável reúne três camadas da aplicação e se liga a uma biblioteca estática. O ponto de entrada público da biblioteca continua sendo [libzpaq.h](../../libzpaq.h). A declaração de cada classe pública, seus membros e os valores padrão foram preservados. A única mudança no cabeçalho é a instrução de ligação.
+O executável reúne três camadas da aplicação e se liga a uma biblioteca estática. A compilação usa C++14. O cabeçalho público [libzpaq.h](../../libzpaq.h) permanece utilizável por consumidores C++11. Os testes compilam consumidores com o cabeçalho atual e o da versão original.
 
 | Camada | Responsabilidade | Dependências |
 |---|---|---|
@@ -26,9 +26,27 @@ O executável reúne três camadas da aplicação e se liga a uma biblioteca est
 - **Índices e reempacotamento.** `repack` concentra cópia integral, criação de índice e seleção de blocos. `journal` compartilha a escrita de cabeçalhos e entradas com a adição. Uma alteração só de metadados pode reutilizar a lista de fragmentos anterior.
 - **Listagem.** A operação agrega tamanhos por diretório, ordena as entradas para comparação e resumo, e calcula as estatísticas de deduplicação.
 
+### Propriedade e sincronização
+
+`CompressJob` possui uma fila de tamanho fixo com `2 × threads − 1` posições. Cada posição tem um trabalhador e dois semáforos. Dois semáforos compartilhados contam as posições livres e limitam as compressões ativas ao número solicitado. A thread de escrita consome as posições em ordem. O fim normal recebe um marcador vazio por posição. Na saída por exceção, inclusive durante a criação das threads, o proprietário cancela as esperas e aguarda os trabalhadores antes de liberar os buffers.
+
+`Semaphore::wait` verifica o contador e o cancelamento sob o mesmo mutex após cada despertar. O cancelamento libera as esperas sem consumir uma permissão. `ThreadGroup` reúne as threads que a operação precisa aguardar ao sair do escopo.
+
+Na extração de blocos indexados, a thread chamadora executa uma das tarefas de descompressão. O total de trabalhadores continua sendo o de `-threads`. Se houver segmentos de streaming selecionados, a chamadora se dedica à leitura sequencial e inicia todos os trabalhadores em segundo plano.
+
+`ExtractJob::selectBlock` reserva o trabalho. O mutex de estado também protege o máximo de memória, os contadores e os diagnósticos. A descompressão e a verificação dos hashes ocorrem fora dele. O mutex de escrita protege o arquivo aberto e o progresso de cada entrada. Quando ambos são necessários, a escrita adquire o mutex de estado por um intervalo curto.
+
+`FileHandle` fecha cada arquivo sob sua responsabilidade, inclusive quando uma exceção interrompe o processamento. A restauração de atributos recebe a propriedade por `release()`. A gravação da cauda de `OutputArchive` depende do fechamento explícito. O destrutor libera o arquivo sem confirmar dados pendentes. O objeto AES usa propriedade exclusiva.
+
+No índice, o mapa mantém a ordenação por nome e os iteradores usados pelos blocos. `readIndex` transfere a chave e o vetor de fragmentos após validar a entrada. Uma nova versão substitui a anterior inclusive quando registra exclusão. A listagem reserva espaço para as entradas internas visíveis e as externas. O cálculo de tamanhos dos diretórios também conta as entradas vigentes, sem outra passagem pelo mapa.
+
+O relógio monotônico mede duração e progresso. Datas de transações e arquivos continuam usando o calendário original.
+
 ## Biblioteca
 
-`compression` divide a entrada em blocos e seleciona o método. `config` gera a configuração e `transforms` aplica LZ77, BWT e E8E9. `compressor` controla o ciclo de blocos e segmentos. `codec` contém o codificador, o decodificador, o pós-processamento e a leitura de segmentos. Os módulos de compilação, máquina ZPAQL, predição e componentes preservam as tabelas e os algoritmos originais.
+`Array<T>` continua usando memória contígua inicializada com zeros. A busca de uma posição alinhada por `std::align` começa no segundo byte da alocação para manter o deslocamento entre 1 e 64. A desalocação recupera o início da região original. `StringBuffer` mantém a troca de buffers sem cópia.
+
+`compression` divide a entrada em blocos e seleciona o método. `config` gera a configuração e `transforms` aplica LZ77, BWT e E8E9. `compressor` controla o ciclo de blocos e segmentos. `codec` contém o codificador, o decodificador, o pós-processamento e a leitura de segmentos. Depois de carregar o cabeçalho, `Decompresser::decompress` escolhe uma vez por chamada entre saída direta e execução do programa PCOMP. Os dois caminhos compartilham o laço de leitura e a detecção do fim de segmento. Os módulos de compilação, máquina ZPAQL, predição e componentes preservam as tabelas e os algoritmos originais.
 
 `jit` concentra a montagem x86, a memória executável e a escolha entre código gerado e interpretador. Com `NOJIT`, as chamadas usam o interpretador. `hash`, `crypto` e `io` oferecem as funções comuns. Os cabeçalhos privados permanecem sob `src`. O corpo de divsufsort, incluindo seu aviso de licença, foi transferido integralmente. As chamadas que dependiam da macro MAX dessa implementação agora usam `std::max` com os mesmos tipos.
 

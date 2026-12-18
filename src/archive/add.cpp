@@ -21,16 +21,16 @@ static bool compareFilename(FileMap::iterator ap, FileMap::iterator bp) {
 
 // For writing to two archives at once
 struct WriterPair: public libzpaq::Writer {
-  OutputArchive *a, *b;
-  void put(int c) {
+  OutputArchive* a = nullptr;
+  OutputArchive* b = nullptr;
+  void put(int c) override {
     if (a) a->put(c);
     if (b) b->put(c);
   }
-  void write(const char* buf, int n) {
+  void write(const char* buf, int n) override {
     if (a) a->write(buf, n);
     if (b) b->write(buf, n);
   }
-  WriterPair(): a(0), b(0) {}
 };
 
 static void configureCompression(Options& options, const ArchiveState& state, Update& update) {
@@ -214,11 +214,10 @@ int add(Options& options) {
       error("archive exists");
     }
     if (options.password) {  // derive archive salt from index
-      FP fp=fopen(options.index, RB);
-      if (fp!=FPNULL) {
-        if (fread(salt, 1, 32, fp)!=32) error("cannot read salt from index");
+      FileHandle fp(options.index, RB);
+      if (fp) {
+        if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt from index");
         salt[0]^='7'^'z';
-        fclose(fp);
       }
     }
   }
@@ -231,12 +230,11 @@ int add(Options& options) {
       for (int i=1;; ++i) {
         string partname=subpart(options.archive, i);
         if (partname==part0) error("too many archive parts");
-        FP fp=fopen(partname.c_str(), RB);
-        if (fp==FPNULL) break;
+        FileHandle fp(partname.c_str(), RB);
+        if (!fp) break;
         ++parts;
-        fseeko(fp, 0, SEEK_END);
-        offset+=ftello(fp);
-        fclose(fp);
+        fseeko(fp.get(), 0, SEEK_END);
+        offset+=ftello(fp.get());
       }
       header_pos=32*(options.password && parts==0);
       arcname=subpart(options.archive, parts+1);
@@ -245,14 +243,13 @@ int add(Options& options) {
 
     // Get salt from first part if it exists
     if (options.password) {
-      FP fp=fopen(subpart(options.archive, 1).c_str(), RB);
-      if (fp==FPNULL) {
+      FileHandle fp(subpart(options.archive, 1).c_str(), RB);
+      if (!fp) {
         if (header_pos>32) error("archive first part not found");
         header_pos=32;
       }
       else {
-        if (fread(salt, 1, 32, fp)!=32) error("cannot read salt");
-        fclose(fp);
+        if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
       }
     }
   }
@@ -273,20 +270,16 @@ int add(Options& options) {
   out.seek(header_pos, SEEK_SET);
 
   // Start compress and write jobs
-  vector<ThreadID> tid(options.threads*2-1);
-  ThreadID wid;
-  CompressJob job(options.threads, tid.size(), &out);
+  CompressJob job(options.threads, &out);
   printf(
       "Adding %1.6f MB in %d files -method %s -threads %d at %s.\n",
       update.total_size/1000000.0, int(update.candidates.size()), options.method.c_str(), options.threads,
       dateToString(options.date).c_str());
-  for (unsigned i=0; i<tid.size(); ++i) run(tid[i], compressThread, &job);
-  run(wid, writeThread, &job);
+  job.start();
 
   if (options.method[0]=='s') {
     packStreams(options, update, job);
-    for (unsigned i=0; i<tid.size(); ++i) join(tid[i]);
-    join(wid);
+    job.join();
 
     // Done
     const int64_t outsize=out.tell();
@@ -318,8 +311,7 @@ int add(Options& options) {
   const int64_t header_end=out.tell();
 
   packFragments(options, state, update, htinv, job);
-  for (unsigned i=0; i<tid.size(); ++i) join(tid[i]);
-  join(wid);
+  job.join();
 
   // Open index
   salt[0]^='7'^'z';

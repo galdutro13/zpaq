@@ -98,6 +98,8 @@ int Decoder::skip() {
 
 ////////////////////// PostProcessor //////////////////////
 
+constexpr int PASS_THROUGH=1;  // no postprocessing program
+
 // Copy ph, pm from block header
 void PostProcessor::init(int h, int m) {
   state=hsize=0;
@@ -115,9 +117,9 @@ int PostProcessor::write(int c) {
       if (c<0) error("Unexpected EOS");
       state=c+1;  // 1=PASS, 2=PROG
       if (state>2) error("unknown post processing type");
-      if (state==1) z.clear();
+      if (state==PASS_THROUGH) z.clear();
       break;
-    case 1:  // PASS
+    case PASS_THROUGH:
       z.outc(c);
       break;
     case 2: // PROG
@@ -242,20 +244,27 @@ bool Decompresser::decompress(int n) {
   }
 
   // Decompress and load PCOMP into postprocessor
+  // The two ready states are 1 (pass through) and 5 (PCOMP loaded).
   while ((pp.getState()&3)!=1)
     pp.write(dec.decompress());
 
-  // Decompress n bytes, or all if n < 0
-  while (n) {
-    int c=dec.decompress();
-    pp.write(c);
-    if (c==-1) {
-      state=SEGEND;
-      return false;
+  // The output mode stays fixed after loading PCOMP. Select a sink once
+  // per call and keep the partial-read and end-of-segment rules together.
+  const auto decode = [this, &n](auto emit) {
+    while (n) {
+      const int c=dec.decompress();
+      emit(c);
+      if (c==-1) {
+        state=SEGEND;
+        return false;
+      }
+      if (n>0) --n;
     }
-    if (n>0) --n;
-  }
-  return true;
+    return true;
+  };
+  if (pp.getState()==PASS_THROUGH)
+    return decode([this](int c) { pp.z.outc(c); });
+  return decode([this](int c) { pp.write(c); });
 }
 
 // Read end of block. If a SHA1 checksum is present, write 1 and the

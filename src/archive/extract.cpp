@@ -13,11 +13,11 @@ namespace zpaq {
 // Streaming output destination
 struct OutputFile: public libzpaq::Writer {
   FP f;
-  void put(int c) {
+  void put(int c) override {
     char ch=c;
     if (f!=FPNULL) fwrite(&ch, 1, 1, f);
   }
-  void write(const char* buf, int n) {if (f!=FPNULL) fwrite(buf, 1, n, f);}
+  void write(const char* buf, int n) override {if (f!=FPNULL) fwrite(buf, 1, n, f);}
   OutputFile(FP out=FPNULL): f(out) {}
 };
 
@@ -118,7 +118,7 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
   ArchiveState& state=job.state;
   unsigned segments=0;  // count
   if (in.isopen()) {
-    FP outf=FPNULL;
+    FileHandle outf;
     FileMap::iterator dtptr=state.entries.end();
     for (unsigned i=0; i<state.blocks.size(); ++i) {
       if (state.blocks[i].usize<0 && state.blocks[i].size>0) {
@@ -144,26 +144,25 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
                   break;
               }
               if (k<b.files.size()) {  // found new file
-                if (outf!=FPNULL) fclose(outf);
-                outf=FPNULL;
+                outf.reset();
                 string outname=renamePath(options, b.files[k]->first);
                 dtptr=b.files[k];
-                lock(job.mutex);
-                if (options.summary<=0) {
-                  printf("> ");
-                  printUTF8(outname.c_str());
-                  printf("\n");
+                {
+                  std::lock_guard<std::mutex> guard(job.mutex);
+                  if (options.summary<=0) {
+                    printf("> ");
+                    printUTF8(outname.c_str());
+                    printf("\n");
+                  }
+                  if (!options.dotest) {
+                    makepath(outname);
+                    outf.open(outname.c_str(), WB);
+                    if (!outf) printerr(outname.c_str());
+                  }
                 }
-                if (!options.dotest) {
-                  makepath(outname);
-                  outf=fopen(outname.c_str(), WB);
-                  if (outf==FPNULL) printerr(outname.c_str());
-                }
-                release(job.mutex);
               }
               else {  // end of file
-                if (outf!=FPNULL) fclose(outf);
-                outf=FPNULL;
+                outf.reset();
                 dtptr=state.entries.end();
               }
             }
@@ -171,7 +170,7 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
             // Decompress segment
             libzpaq::SHA1 sha1;
             d.setSHA1(&sha1);
-            OutputFile o(outf);
+            OutputFile o(outf.get());
             d.setOutput(&o);
             d.decompress();
 
@@ -190,14 +189,12 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
             ++segments;
           }
         }
-        catch(std::exception& e) {
-          lock(job.mutex);
+        catch(const std::exception& e) {
+          std::lock_guard<std::mutex> guard(job.mutex);
           printf("Skipping block: %s\n", e.what());
-          release(job.mutex);
         }
       }
     }
-    if (outf!=FPNULL) fclose(outf);
   }
   if (segments>0) printf("%u streaming segments extracted\n", segments);
 }
@@ -224,14 +221,22 @@ int extract(const Options& options) {
   // Decompress archive in parallel
   printf("Extracting %1.6f MB in %d files -threads %d\n",
       job.total_size/1000000.0, total_files, options.threads);
-  vector<ThreadID> tid(options.threads);
-  for (unsigned i=0; i<tid.size(); ++i) run(tid[i], decompressThread, &job);
-
-  InputArchive in(options.archive.c_str(), options.password);
-  extractStreams(job, in);
+  // Streaming needs a sequential reader. Otherwise the caller can process
+  // one share of the indexed work instead of opening an idle extra reader.
+  const bool streaming=std::any_of(state.blocks.begin(), state.blocks.end(),
+      [](const Block& b) { return b.usize<0 && b.size>0; });
+  const int background=streaming ? options.threads : options.threads-1;
+  ThreadGroup workers(background);
+  for (int i=0; i<background; ++i)
+    workers.start([&job] { decompressThread(job); });
+  if (streaming) {
+    InputArchive in(options.archive.c_str(), options.password);
+    extractStreams(job, in);
+  }
+  else decompressThread(job);
 
   // Wait for threads to finish
-  for (unsigned i=0; i<tid.size(); ++i) join(tid[i]);
+  workers.join();
 
   // Create empty directories and set file dates and attributes
   if (!options.dotest) {
@@ -271,7 +276,7 @@ int extract(const Options& options) {
         "\nExtracted %u of %u files OK (%u errors)"
         " using %1.3f MB x %d threads\n",
         extracted-errors, extracted, errors, job.maxMemory/1000000,
-        int(tid.size()));
+        options.threads);
   }
   return errors>0;
 }

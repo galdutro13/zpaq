@@ -65,11 +65,11 @@ void Compressor::startBlock(int level) {
 }
 
 // Memory reader
-class MemoryReader: public Reader {
+class MemoryReader final: public Reader {
   const char* p;
 public:
   MemoryReader(const char* p_): p(p_) {}
-  int get() {return *p++&255;}
+  int get() override {return *p++&255;}
 };
 
 void Compressor::startBlock(const char* hcomp) {

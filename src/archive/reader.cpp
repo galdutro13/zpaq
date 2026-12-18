@@ -3,6 +3,7 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "platform/encoding.h"
+#include <utility>
 
 namespace zpaq {
 
@@ -37,12 +38,12 @@ static void readFragmentTable(ArchiveState& state, const StringBuffer& os,
   }
   for (unsigned i=0; i<n; ++i) {
     if (i==0) {
-      state.blocks.push_back(Block(num, data_offset));
+      state.blocks.emplace_back(num, data_offset);
       state.blocks.back().usize=8;
       state.blocks.back().bsize=bsize;
       state.blocks.back().frags=os.size()/24;
     }
-    while (int64_t(state.fragments.size())<=num+i) state.fragments.push_back(Fragment());
+    while (int64_t(state.fragments.size())<=num+i) state.fragments.emplace_back();
     memcpy(state.fragments[num+i].sha1, s, 20);
     s+=20;
     assert(state.blocks.size()>0);
@@ -88,7 +89,8 @@ static void readIndex(const Options& options, ArchiveState& state, const StringB
         if (issel) dtr.ptr[i]=j;
       }
     }
-    if (issel) state.entries[fn]=dtr;
+    // A later version replaces the previous entry, including deletions.
+    if (issel) state.entries[std::move(fn)]=std::move(dtr);
   }  // end while more files
 }
 
@@ -226,7 +228,7 @@ int64_t readArchive(const Options& options, ArchiveState& state,
               else {
                 state.declaredDataSize+=jmp;
                 if (jmp) in.seek(data_offset+jmp, SEEK_SET);
-                state.versions.push_back(Version());
+                state.versions.emplace_back();
                 state.versions.back().firstFragment=state.fragments.size();
                 state.versions.back().offset=block_offset;
                 state.versions.back().data_offset=data_offset;
@@ -274,7 +276,7 @@ int64_t readArchive(const Options& options, ArchiveState& state,
                 done=true;
                 goto endblock;
               }
-              state.versions.push_back(Version());
+              state.versions.emplace_back();
               state.versions.back().firstFragment=state.fragments.size();
               state.versions.back().offset=block_offset;
               state.versions.back().csize=-1;
@@ -298,9 +300,9 @@ int64_t readArchive(const Options& options, ArchiveState& state,
             }
             assert(state.versions.size()>0);
             if (segs==0 || state.blocks.size()==0)
-              state.blocks.push_back(Block(state.fragments.size(), block_offset));
+              state.blocks.emplace_back(state.fragments.size(), block_offset);
             assert(state.blocks.size()>0);
-            state.fragments.push_back(Fragment(sha1result+1, -1));
+            state.fragments.emplace_back(sha1result+1, -1);
           }  // end else streaming
           ++segs;
           filename.s="";

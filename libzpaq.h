@@ -840,6 +840,8 @@ Use at your own risk.
 #include <stdlib.h>
 #include <string.h>
 #include <algorithm>
+#include <climits>
+#include <memory>
 
 namespace libzpaq {
 
@@ -848,6 +850,8 @@ typedef uint8_t U8;
 typedef uint16_t U16;
 typedef uint32_t U32;
 typedef uint64_t U64;
+static_assert(CHAR_BIT == 8 && sizeof(U16) == 2 && sizeof(U32) == 4 && sizeof(U64) == 8,
+              "ZPAQ requires 8-bit bytes and exact-width integer types");
 
 // Tables for parsing ZPAQL source code
 extern const char* compname[256];    // list of ZPAQL component types
@@ -865,14 +869,14 @@ class Reader {
 public:
   virtual int get() = 0;  // should return 0..255, or -1 at EOF
   virtual int read(char* buf, int n); // read to buf[n], return no. read
-  virtual ~Reader() {}
+  virtual ~Reader() = default;
 };
 
 class Writer {
 public:
   virtual void put(int c) = 0;  // should output low 8 bits of c
   virtual void write(const char* buf, int n);  // write buf[n]
-  virtual ~Writer() {}
+  virtual ~Writer() = default;
 };
 
 // Read 16 bit little-endian number
@@ -889,10 +893,10 @@ class Array {
   T *data;     // user location of [0] on a 64 byte boundary
   size_t n;    // user size
   int offset;  // distance back in bytes to start of actual allocation
-  void operator=(const Array&);  // no assignment
-  Array(const Array&);  // no copy
 public:
-  Array(size_t sz=0, int ex=0): data(0), n(0), offset(0) {
+  Array(const Array&) = delete;
+  Array& operator=(const Array&) = delete;
+  Array(size_t sz=0, int ex=0): data(nullptr), n(0), offset(0) {
     resize(sz, ex);} // [0..sz-1] = 0
   void resize(size_t sz, int ex=0); // change size, erase content to zeros
   ~Array() {resize(0);}  // free memory
@@ -905,15 +909,15 @@ public:
 // Change size to sz<<ex elements of 0
 template<typename T>
 void Array<T>::resize(size_t sz, int ex) {
-  assert(size_t(-1)>0);  // unsigned type?
+  constexpr size_t alignment=64;
   while (ex>0) {
     if (sz>sz*2) error("Array too big");
     sz*=2, --ex;
   }
   if (n>0) {
-    assert(offset>0 && offset<=64);
-    assert((char*)data-offset);
-    ::free((char*)data-offset);
+    assert(offset>0 && offset<=int(alignment));
+    ::free(reinterpret_cast<char*>(data)-offset);
+    data=nullptr;
   }
   n=0;
   offset=0;
@@ -921,11 +925,20 @@ void Array<T>::resize(size_t sz, int ex) {
   n=sz;
   const size_t nb=128+n*sizeof(T);  // test for overflow
   if (nb<=128 || (nb-128)/sizeof(T)!=n) n=0, error("Array too big");
-  data=(T*)::calloc(nb, 1);
-  if (!data) n=0, error("Out of memory");
-  offset=64-(((char*)data-(char*)0)&63);
-  assert(offset>0 && offset<=64);
-  data=(T*)((char*)data+offset);
+  char* base=static_cast<char*>(::calloc(nb, 1));
+  if (!base) {
+    n=0;
+    error("Out of memory");
+    return;
+  }
+  // Start one byte in, so even an aligned allocation keeps the original
+  // positive offset (1..64). The 128 bytes of slack guarantee a fit.
+  void* start=base+1;
+  size_t space=nb-1;
+  data=static_cast<T*>(std::align(alignment, nb-128, start, space));
+  assert(data);
+  offset=static_cast<char*>(start)-base;
+  assert(offset>0 && offset<=int(alignment));
 }
 
 //////////////////////////// SHA1 ////////////////////////////
@@ -1202,7 +1215,7 @@ public:
   int skip();        // skip to the end of the segment, return next byte
   void init();       // initialize at start of block
   int stat(int x) {return pr.stat(x);}
-  int get() {        // return 1 byte of buffered input or EOF
+  int get() override {  // return 1 byte of buffered input or EOF
     if (rpos==wpos) {
       rpos=0;
       wpos=in ? in->read(&buf[0], BUFSIZE) : 0;
@@ -1272,7 +1285,7 @@ void decompress(Reader* in, Writer* out);
 // Encoder compresses using an arithmetic code
 class Encoder {
 public:
-  Encoder(ZPAQL& z, int size=0):
+  Encoder(ZPAQL& z, int /*size*/=0):
     out(0), low(1), high(0xFFFFFFFF), pr(z) {}
   void init();
   void compress(int c);  // c is 0..255 or EOF
@@ -1403,11 +1416,9 @@ class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
     reserve(a);
   }
 
-  // No assignment or copy
-  void operator=(const StringBuffer&);
-  StringBuffer(const StringBuffer&);
-
 public:
+  StringBuffer(const StringBuffer&) = delete;
+  StringBuffer& operator=(const StringBuffer&) = delete;
 
   // Direct access to data
   unsigned char* data() {assert(p || wpos==0); return p;}
@@ -1436,7 +1447,7 @@ public:
   }
 
   // Write a single byte.
-  void put(int c) {  // write 1 byte
+  void put(int c) override {  // write 1 byte
     lengthen(1);
     assert(p);
     assert(wpos<al);
@@ -1445,7 +1456,7 @@ public:
   }
 
   // Write buf[0..n-1]. If buf is NULL then advance write pointer only.
-  void write(const char* buf, int n) {
+  void write(const char* buf, int n) override {
     if (n<1) return;
     lengthen(n);
     assert(p);
@@ -1455,7 +1466,7 @@ public:
   }
 
   // Read a single byte. Return EOF (-1) at end.
-  int get() {
+  int get() override {
     assert(rpos<=wpos);
     assert(rpos==wpos || p);
     return rpos<wpos ? p[rpos++] : -1;
@@ -1464,7 +1475,7 @@ public:
   // Read up to n bytes into buf[0..] or fewer if EOF is first.
   // Return the number of bytes actually read.
   // If buf is NULL then advance read pointer without reading.
-  int read(char* buf, int n) {
+  int read(char* buf, int n) override {
     assert(rpos<=wpos);
     assert(wpos<=al);
     assert(!al==!p);

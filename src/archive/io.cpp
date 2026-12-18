@@ -32,12 +32,12 @@ void InputArchive::seek(int64_t p, int whence) {
   else if (whence==SEEK_CUR) off+=p;
   else if (whence==SEEK_END) {
     off=p;
-    for (unsigned i=0; i<sz.size(); ++i) off+=sz[i];
+    for (auto size : sz) off+=size;
   }
 
   // Optimization for single file to avoid close and reopen
   if (sz.size()==1) {
-    fseeko(fp, off, SEEK_SET);
+    fseeko(fp.get(), off, SEEK_SET);
     return;
   }
 
@@ -50,10 +50,9 @@ void InputArchive::seek(int64_t p, int whence) {
     if (sum>off || i+1>=sz.size()) break;
   }
   const string next=subpart(fn, i+1);
-  fclose(fp);
-  fp=fopen(next.c_str(), RB);
-  if (fp==FPNULL) ioerr(next.c_str());
-  fseeko(fp, off-sum, SEEK_END);
+  fp.open(next.c_str(), RB);
+  if (!fp) ioerr(next.c_str());
+  fseeko(fp.get(), off-sum, SEEK_END);
 }
 
 // Open for input. Decrypt with password and using the salt in the
@@ -69,25 +68,24 @@ InputArchive::InputArchive(const char* filename, const char* password):
   for (unsigned i=1; ; ++i) {
     const string parti=subpart(filename, i);
     if (i>1 && parti==part0) break;
-    fp=fopen(parti.c_str(), RB);
-    if (fp==FPNULL) break;
-    fseeko(fp, 0, SEEK_END);
-    sz.push_back(ftello(fp));
-    fclose(fp);
+    FileHandle part(parti.c_str(), RB);
+    if (!part) break;
+    fseeko(part.get(), 0, SEEK_END);
+    sz.push_back(ftello(part.get()));
   }
 
   // Open first part
   const string part1=subpart(filename, 1);
-  fp=fopen(part1.c_str(), RB);
+  fp.open(part1.c_str(), RB);
   if (!isopen()) ioerr(part1.c_str());
-  assert(fp!=FPNULL);
+  assert(fp);
 
   // Get encryption salt
   if (password) {
     char salt[32], key[32];
-    if (fread(salt, 1, 32, fp)!=32) error("cannot read salt");
+    if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
     libzpaq::stretchKey(key, password, salt);
-    aes=new libzpaq::AES_CTR(key, 32, salt);
+    aes=std::make_unique<libzpaq::AES_CTR>(key, 32, salt);
     off=32;
   }
 }
@@ -106,11 +104,11 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
 
   // Open existing file
   char salt[32]={0};
-  fp=fopen(filename, RBPLUS);
+  fp.open(filename, RBPLUS);
   if (isopen()) {
     if (off!=0) error("file exists and off > 0");
     if (password) {
-      if (fread(salt, 1, 32, fp)!=32) error("cannot read salt");
+      if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
       if (salt_ && memcmp(salt, salt_, 32)) error("salt mismatch");
     }
     seek(0, SEEK_END);
@@ -118,12 +116,12 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
 
   // Create new file
   else {
-    fp=fopen(filename, WB);
+    fp.open(filename, WB);
     if (!isopen()) ioerr(filename);
     if (password) {
       if (!salt_) error("salt not specified");
       memcpy(salt, salt_, 32);
-      if (off==0 && fwrite(salt, 1, 32, fp)!=32) ioerr(filename);
+      if (off==0 && fwrite(salt, 1, 32, fp.get())!=32) ioerr(filename);
     }
   }
 
@@ -131,7 +129,7 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
   if (password) {
     char key[32];
     libzpaq::stretchKey(key, password, salt);
-    aes=new libzpaq::AES_CTR(key, 32, salt);
+    aes=std::make_unique<libzpaq::AES_CTR>(key, 32, salt);
   }
 }
 

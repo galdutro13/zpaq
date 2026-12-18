@@ -3,6 +3,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 using namespace libzpaq;
 using std::string;
@@ -17,6 +18,9 @@ int libzpaq::Predictor::stat(int x) { return isModeled() ? x : 0; }
 
 #define CHECK(condition) do { if (!(condition)) throw std::runtime_error( \
     string(__FILE__) + ":" + std::to_string(__LINE__) + ": " #condition); } while (0)
+
+static_assert(!std::is_copy_constructible<Array<U8>>::value, "array storage is unique");
+static_assert(!std::is_copy_assignable<StringBuffer>::value, "buffer storage is unique");
 
 template<class F> void expectError(F operation, const char* reason) {
   try { operation(); }
@@ -52,7 +56,64 @@ struct Output: Writer {
   void put(int c) { data += char(c); }
 };
 
+template<typename T>
+void alignedStorage() {
+  Array<T> array;
+  for (size_t n : {1, 2, 63, 64, 65, 127, 128, 129, 4095, 4096, 4097, 1, 0}) {
+    array.resize(n);
+    CHECK(array.size() == n);
+    if (!n) continue;
+    CHECK(reinterpret_cast<uintptr_t>(&array[0]) % 64 == 0);
+    for (size_t i = 0; i < n; ++i) {
+      CHECK(array[i] == 0);
+      array[i] = T(1);
+    }
+  }
+  expectError([&] { array.resize(size_t(-1)); }, "Array too big");
+  CHECK(!array.size());
+  array.resize(1, 7);
+  CHECK(array.size() == 128 && !array[127]);
+}
+
+void postProcessor() {
+  PostProcessor pp;
+  Output out;
+  pp.setOutput(&out);
+  CHECK(pp.getState() == 0);
+  pp.init(0, 0);
+  CHECK(pp.write(0) == 1 && pp.write('A') == 1 && pp.write(-1) == 1);
+  CHECK(out.data == "A");
+
+  // Load the two-byte PCOMP program OUT, HALT. It outputs the low byte
+  // of both the data and the end-of-segment value (-1).
+  pp.init(0, 0);
+  CHECK(pp.write(1) == 2 && pp.write(2) == 3 && pp.write(0) == 4);
+  CHECK(pp.write(57) == 4 && pp.write(56) == 5);
+  CHECK(pp.write('B') == 5 && pp.write(-1) == 5);
+  CHECK(out.data == "AB\xff");
+
+  for (int state : {0, 2, 3, 4}) {
+    pp.init(0, 0);
+    if (state >= 2) pp.write(1);
+    if (state >= 3) pp.write(2);
+    if (state >= 4) pp.write(0);
+    CHECK(pp.getState() == state);
+    expectError([&] { pp.write(-1); }, "Unexpected EOS");
+  }
+  pp.init(0, 0);
+  expectError([&] { pp.write(255); }, "unknown post processing type");
+  CHECK(pp.getState() == 256);
+  pp.init(0, 0);
+  pp.write(1);
+  pp.write(0);
+  expectError([&] { pp.write(0); }, "Empty PCOMP");
+}
+
 void buffers() {
+  alignedStorage<U8>();
+  alignedStorage<U16>();
+  alignedStorage<U32>();
+  alignedStorage<U64>();
   Input in(string("A\0\xff", 3));
   char buf[8];
   CHECK(in.read(buf, 0) == 0 && in.read(buf, 2) == 2);
@@ -210,6 +271,21 @@ void methods() {
     Output restored;
     decompress(&stream, &restored);
     CHECK(restored.data == text);
+
+    // Loading the postprocessor with a zero-byte request must not consume
+    // payload. Repeated calls must resume both plain and PCOMP streams.
+    Input copy(bytes(stream));
+    Output partial;
+    Decompresser reader;
+    reader.setInput(&copy);
+    reader.setOutput(&partial);
+    CHECK(reader.findBlock() && reader.findFilename());
+    reader.readComment();
+    CHECK(reader.decompress(0) && partial.data.empty());
+    CHECK(reader.decompress(1));
+    while (reader.decompress(17)) {}
+    reader.readSegmentEnd();
+    CHECK(partial.data == text && !reader.findFilename() && !reader.findBlock());
   }
   const int block = (1<<20) - 4096;
   Input in(string(block + 1, 'z'));
@@ -291,6 +367,7 @@ int main(int argc, char** argv) {
     }
     buffers();
     crypto();
+    postProcessor();
     segments();
     methods();
     language();

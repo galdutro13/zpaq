@@ -2,32 +2,17 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
 import unittest
 
+from support.normalization import STAMP, stable, stamp
 from support.reference import REVISION, TARGET
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 REFERENCE = TARGET / "zpaq"
-STAMP = 1577836800
 DATE = "2020-01-02"
 CAPTURE = os.environ["ZPAQ_CAPTURE"] == "1"
-
-
-def stable(text):
-    text = re.sub(r"(?m)(^zpaq v7\.15 journaling archiver, compiled )[^\n]+", r"\1<date>", text)
-    text = re.sub(r"(\d+\.\d{2}% )\d+:\d{2}:\d{2} ", r"\1<eta> ", text)
-    text = re.sub(r"(?m)^\d+\.\d{3} seconds ", "<time> seconds ", text)
-    text = re.sub(r"\(default: 0 = \d+ cores\)", "(default: 0 = <cpu> cores)", text)
-    return re.sub(r"(?m)^(  -until )\d{4}-\d\d-\d\d \d\d:\d\d:\d\d ", r"\1<now> ", text)
-
-
-def stamp(path, when=STAMP, mode=0o644):
-    path.chmod(mode)
-    os.utime(path, (when, when))
-    return path
 
 
 class ArchiveCase(unittest.TestCase):

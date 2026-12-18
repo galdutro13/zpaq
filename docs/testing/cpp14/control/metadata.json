@@ -1,0 +1,328 @@
+{
+  "system": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M5",
+  "model": "Mac17,3",
+  "cores": 10,
+  "ram": "34359738368",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.5.3.3)\nTarget: arm64-apple-darwin27.3.0\nThread model: posix\nInstalledDir: /Library/Developer/CommandLineTools/usr/bin",
+  "flags": "-std=c++14 -O3 -march=native -Dunix -DNOJIT -pthread",
+  "locale": "C",
+  "timezone": "UTC",
+  "load": [
+    7.09375,
+    4.802734375,
+    4.3603515625
+  ],
+  "power": "Now drawing from 'AC Power'",
+  "python": "3.13.13",
+  "revision": "519f83ccac5e9fac17032bff8f46070937094e6d",
+  "reference": "519f83ccac5e9fac17032bff8f46070937094e6d",
+  "seed": 715,
+  "mode": "control",
+  "part": "all",
+  "cases": {
+    "create-00-t1": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m00",
+        "-fragment",
+        "4",
+        "-t1",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "extract-00-t1": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t1",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "b228f46fb715dced7e30eeda82698797f731cc103eabb723d13a1e328747d8c4",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "create-00-t3": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m00",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "extract-00-t3": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t3",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "b228f46fb715dced7e30eeda82698797f731cc103eabb723d13a1e328747d8c4",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "create-10-t1": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t1",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "extract-10-t1": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t1",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "5e59959914684f2bb8cd1a2eb83ab662ac069136d73845172fe24779475407ee",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "create-10-t3": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-02",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": null,
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "extract-10-t3": {
+      "command": [
+        "x",
+        "arc",
+        "-to",
+        "out",
+        "-t3",
+        "-s1"
+      ],
+      "input_bytes": 33554432,
+      "archive": "5e59959914684f2bb8cd1a2eb83ab662ac069136d73845172fe24779475407ee",
+      "tree": "35780c1578d8dd32b2f775cecb3570b1fc12f7ead8ec45c70cb89d797fb97dc8"
+    },
+    "update": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-03",
+        "-s1"
+      ],
+      "input_bytes": 2228224,
+      "archive": "f4ff73d5f85c125b0782c7dec667efbe50b120d2d0ba96a14b7dc6b172600170",
+      "tree": "3614e4820862f1886ba8834e9bcb696b42c236f6aa655f52cbfc0c33d663d78d"
+    },
+    "unchanged": {
+      "command": [
+        "a",
+        "arc",
+        "data/",
+        "-m10",
+        "-fragment",
+        "4",
+        "-t3",
+        "-until",
+        "2020-01-04",
+        "-s1"
+      ],
+      "input_bytes": 0,
+      "archive": "fe8d72370ea3e9d1805ff8fd3381890c9bdde572836c8407f0264443a5f7d91a",
+      "tree": "3614e4820862f1886ba8834e9bcb696b42c236f6aa655f52cbfc0c33d663d78d"
+    },
+    "list-latest": {
+      "command": [
+        "l",
+        "arc",
+        "-s-1",
+        "-t1",
+        "-until",
+        "2020-01-05"
+      ],
+      "input_bytes": 0,
+      "archive": "b7789aeb286fb0fc506ee93d8bf0baba5524da35e4d0b967065116d59120a07d",
+      "tree": "d924718b332545587b8fa88cc0603c65b7e780650697eb7eb509ea4062e4ce1d"
+    },
+    "list-all": {
+      "command": [
+        "l",
+        "arc",
+        "-s-1",
+        "-all",
+        "2",
+        "-t1",
+        "-until",
+        "2020-01-05"
+      ],
+      "input_bytes": 0,
+      "archive": "b7789aeb286fb0fc506ee93d8bf0baba5524da35e4d0b967065116d59120a07d",
+      "tree": "d924718b332545587b8fa88cc0603c65b7e780650697eb7eb509ea4062e4ce1d"
+    },
+    "insert-50000x1": {
+      "command": [
+        "50000",
+        "1",
+        "0"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 150000,
+          "requested_bytes": 6000000
+        },
+        "B": {
+          "calls": 150000,
+          "requested_bytes": 6000000
+        }
+      }
+    },
+    "replace-50000x1": {
+      "command": [
+        "50000",
+        "1",
+        "1"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 200000
+        }
+      }
+    },
+    "insert-50000x64": {
+      "command": [
+        "50000",
+        "64",
+        "0"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 150000,
+          "requested_bytes": 31200000
+        },
+        "B": {
+          "calls": 150000,
+          "requested_bytes": 31200000
+        }
+      }
+    },
+    "replace-50000x64": {
+      "command": [
+        "50000",
+        "64",
+        "1"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 50000,
+          "requested_bytes": 12800000
+        },
+        "B": {
+          "calls": 50000,
+          "requested_bytes": 12800000
+        }
+      }
+    },
+    "insert-5000x1024": {
+      "command": [
+        "5000",
+        "1024",
+        "0"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 15000,
+          "requested_bytes": 41520000
+        },
+        "B": {
+          "calls": 15000,
+          "requested_bytes": 41520000
+        }
+      }
+    },
+    "replace-5000x1024": {
+      "command": [
+        "5000",
+        "1024",
+        "1"
+      ],
+      "allocations": {
+        "A": {
+          "calls": 5000,
+          "requested_bytes": 20480000
+        },
+        "B": {
+          "calls": 5000,
+          "requested_bytes": 20480000
+        }
+      }
+    }
+  },
+  "utc": "20261218-194605",
+  "cli_pairs": 8,
+  "A": {
+    "source_sha256": "b79e78b539a548264e41dda64c1cc99fca653790d4c42c89273e8346407a4bf5",
+    "cli_sha256": "f01bf474fdf86b9e53db68b8c3672c97f27ba7068621180e390ebaf461d812f1",
+    "index_sha256": "1496f0b56a2319638b468afcee8cecc3bdb1a10af866364a32121e0db91e2ab5",
+    "counter_sha256": "669ed4d0c4008bfce323bd11043b2288f7a51460bd21676bffcd91016df82653"
+  },
+  "B": {
+    "source_sha256": "b79e78b539a548264e41dda64c1cc99fca653790d4c42c89273e8346407a4bf5",
+    "cli_sha256": "f01bf474fdf86b9e53db68b8c3672c97f27ba7068621180e390ebaf461d812f1",
+    "index_sha256": "1496f0b56a2319638b468afcee8cecc3bdb1a10af866364a32121e0db91e2ab5",
+    "counter_sha256": "669ed4d0c4008bfce323bd11043b2288f7a51460bd21676bffcd91016df82653"
+  },
+  "final_load": [
+    5.6396484375,
+    4.69091796875,
+    4.33740234375
+  ]
+}

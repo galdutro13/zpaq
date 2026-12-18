@@ -18,6 +18,14 @@ A referência é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. O [manual]
 
 Esses resultados servem como referência de compatibilidade. Qualquer correção funcional precisa ter seu efeito avaliado separadamente, em especial para automações que dependam dos códigos de saída ou da ausência de escrita.
 
+## Sincronização na versão C++14
+
+O ThreadSanitizer reproduziu a disputa de leitura e gravação de `maxMemory` na extração com três threads da versão modular `519f83c`. A correção protege a comparação e a atualização sob a mesma trava. No relatório de falha, o número de MB passa a refletir o maior custo de bloco observado. O texto, a precisão, o código de saída e a recuperação dos demais arquivos continuam protegidos pelos testes.
+
+No cenário com os métodos `00`, `x0,3ci1` e `10`, o arquivo corrompido é omitido e os outros dois são recuperados. O resultado esperado em `stderr` inclui `5.447 MB` com uma ou três threads e o retorno é 1.
+
+A espera antiga no semáforo POSIX verificava o contador uma única vez. Essa fragilidade foi identificada por inspeção. Na implementação atual, uma thread só obtém uma permissão quando o contador permite. Se o produtor falhar antes de encerrar a fila, o cancelamento acorda as threads sem atribuir trabalho inexistente.
+
 ## Matriz de rastreabilidade
 
 Os identificadores correspondem aos testes executáveis. As verificações de saída comparam os canais separadamente. Os testes de arquivos verificam também os efeitos no disco.
@@ -31,9 +39,15 @@ Os identificadores correspondem aos testes executáveis. As verificações de sa
 | [Regressões históricas](../../tests/regression/test_archives.py) | Cópia do próprio executável, primeiro segmento sem nome (3627de3), índice criptografado por partes (0fd0499), múltiplos segmentos e formatos incompatíveis | `test_original_smoke`, `test_unnamed_first_segment`, `test_encrypted_remote_parts`, `test_streaming` |
 | [Proteção de dados](../../tests/regression/test_archives.py) | Arquivos existentes, sobrescrita explícita, teste sem extração, geração de índice, transação incompleta, truncamento, recuperação parcial e checksum | `test_existing_output_and_test_only`, `test_test_with_index_still_writes`, `test_interrupted_transaction`, `test_corrupt_and_partial_recovery` |
 | [Limites e concorrência](../../tests/regression/test_archives.py) | Fronteiras de fragmentos e buffers, vários blocos, saída binária e conteúdo idênticos com uma e três threads | `test_fragment_limits`, `test_blocks_and_threads` |
+| [Compatibilidade multibloco adicional](../../tests/compatibility/large_archives.py) | Leitura cruzada com a versão 7.15, dois a quatro trabalhadores na candidata, arquivos vazios, binários, fragmentos compartilhados, streaming e cifra | `test_parallel_cross_reads` |
+| [Extração paralela](../../tests/regression/test_concurrency.py) | Pico de memória em recuperação parcial, fila com mais blocos que posições, fragmentos compartilhados e encerramento | `test_parallel_recovery_reports_peak`, `test_queue_wrap_and_shutdown` |
+| [Índice](../../tests/regression/test_index.py) | Chaves longas, troca de vetores, exclusão e restauração de entradas de versões diferentes | `test_replace_delete_and_restore_long_keys` |
 | [Interoperabilidade](../../tests/compatibility/test_interop.py) | Métodos 0 a 5, BWT explícita e streaming, quatro combinações de escritor e leitor, dois sentidos de atualização incremental, com e sem senha, percentuais de progresso e retornos de carro | `test_cross_read_and_encoding`, `test_alternating_updates`, `test_progress` |
 | [Biblioteca](../../tests/contract/library.cpp) | Transportes padrão, EOF, leituras parciais, limites de memória, alinhamento, callback de erro, SHA-1, SHA-256, AES-CTR, Scrypt e derivação de chave | `buffers`, `crypto` |
 | [Formato e interpretação](../../tests/contract/library.cpp) | Segmentos, cabeçalhos, comentários, checksums, hook externo de estatísticas, leitura parcial, LZ77, BWT, E8E9, operandos ZPAQL, saltos e erros de compilação e execução | `segments`, `methods`, `language` |
-| [Fronteiras internas](../../tests/contract/archive.cpp) | Filtros, arquivos multipartes, conversão de datas, colisões de prefixo, crescimento do índice, posição de leitura e bytes do cabeçalho C | `selection`, `fragments`, `journal` |
+| [Fronteiras internas](../../tests/contract/archive.cpp) | Valores iniciais, filtros, arquivos multipartes, conversão de datas, colisões de prefixo, crescimento do índice, posição de leitura e bytes do cabeçalho C | `defaults`, `selection`, `fragments`, `journal` |
+| [Recursos e filas](../../tests/contract/archive.cpp) | Despertar sem permissão, cancelamento, contagem de permissões, interrupção do produtor, fechamento e transferência de descritores | `spuriousWakeup`, `permits`, `interruptedProducer`, `ownership` |
+| [Pós-processamento](../../tests/contract/library.cpp) | Estados numéricos, saída direta, programa PCOMP, erros de carregamento e retomada de leituras parciais nas 19 configurações | `postProcessor`, `methods` |
+| [Armazenamento](../../tests/contract/library.cpp) | Alinhamento de 64 bytes, redimensionamento, inicialização e falha por tamanho excessivo em quatro larguras de elemento | `alignedStorage` |
 
 O caso `a+= 128` inclui o byte superior do resultado. Isso documenta o valor esperado pelo interpretador para o defeito histórico do commit 9ab539f. A verificação da montagem x86 permanece fora do ambiente testado.

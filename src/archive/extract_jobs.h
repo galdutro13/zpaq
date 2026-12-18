@@ -15,29 +15,24 @@ namespace zpaq {
 // pointing to the block, each of the fragments that it points to within
 // the block are written in order.
 
-struct ExtractJob {         // list of jobs
-  Mutex mutex;              // protects state
-  Mutex write_mutex;        // protects writing to disk
-  int job;                  // number of jobs started
+struct ExtractJob {
+  std::mutex mutex;            // state, counters and diagnostics
+  std::mutex write_mutex;      // output handle and fragment writes
+  int job = 0;
   const Options& options;
-  ArchiveState& state;      // what to extract
-  FP outf;                  // currently open output file
-  FileMap::iterator lastdt;   // currently open output file name
-  double maxMemory;         // largest memory used by any block (test mode)
-  int64_t total_size;       // bytes to extract
-  int64_t total_done;       // bytes extracted so far
-  ExtractJob(const Options& o, ArchiveState& s): job(0), options(o), state(s),
-      outf(FPNULL), lastdt(s.entries.end()),
-      maxMemory(0), total_size(0), total_done(0) {
-    init_mutex(mutex);
-    init_mutex(write_mutex);
-  }
-  ~ExtractJob() {
-    destroy_mutex(mutex);
-    destroy_mutex(write_mutex);
-  }
+  ArchiveState& state;
+  FileHandle outf;
+  FileMap::iterator lastdt;
+  double maxMemory = 0;        // peak block memory for the error report
+  int64_t total_size = 0;
+  int64_t total_done = 0;
+
+  ExtractJob(const Options& o, ArchiveState& s):
+      options(o), state(s), lastdt(s.entries.end()) {}
+
+  bool selectBlock(size_t& next);
 };
 
-ThreadReturn decompressThread(void* arg);
+void decompressThread(ExtractJob& job);
 
 }  // namespace zpaq

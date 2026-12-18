@@ -3,26 +3,6 @@
 
 namespace zpaq {
 
-#ifdef PTHREAD
-void run(ThreadID& tid, ThreadReturn(*f)(void*), void* arg)// start job
-  {pthread_create(&tid, NULL, f, arg);}
-void join(ThreadID tid) {pthread_join(tid, NULL);}         // wait for job
-void init_mutex(Mutex& m) {pthread_mutex_init(&m, 0);}     // init mutex
-void lock(Mutex& m) {pthread_mutex_lock(&m);}              // wait for mutex
-void release(Mutex& m) {pthread_mutex_unlock(&m);}         // release mutex
-void destroy_mutex(Mutex& m) {pthread_mutex_destroy(&m);}  // destroy mutex
-#else
-void run(ThreadID& tid, ThreadReturn(*f)(void*), void* arg) {
-  tid=CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)f, arg, 0, NULL);
-  if (tid==NULL) error("CreateThread failed");
-}
-void join(ThreadID& tid) {WaitForSingleObject(tid, INFINITE);}
-void init_mutex(Mutex& m) {m=CreateMutex(NULL, FALSE, NULL);}
-void lock(Mutex& m) {WaitForSingleObject(m, INFINITE);}
-void release(Mutex& m) {ReleaseMutex(m);}
-void destroy_mutex(Mutex& m) {CloseHandle(m);}
-#endif
-
 // Guess number of cores. In 32 bit mode, max is 2.
 int numberOfProcessors() {
   int rc=0;  // result

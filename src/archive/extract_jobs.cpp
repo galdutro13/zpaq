@@ -7,40 +7,36 @@
 
 namespace zpaq {
 
-// Decompress blocks in a job until none are READY
-ThreadReturn decompressThread(void* arg) {
-  ExtractJob& job=*(ExtractJob*)arg;
-  int jobNumber=0;
-
-  // Get job number
-  lock(job.mutex);
-  jobNumber=++job.job;
-  release(job.mutex);
-
-  // Open archive for reading
-  InputArchive in(job.options.archive.c_str(), job.options.password);
-  if (!in.isopen()) return 0;
-  StringBuffer out;
-
-  // Look for next READY job.
-  int next=0;  // current job
-  while (true) {
-    lock(job.mutex);
-    for (unsigned i=0; i<=job.state.blocks.size(); ++i) {
-      unsigned k=i+next;
-      if (k>=job.state.blocks.size()) k-=job.state.blocks.size();
-      if (i==job.state.blocks.size()) {  // no more jobs?
-        release(job.mutex);
-        return 0;
-      }
-      Block& b=job.state.blocks[k];
-      if (b.state==Block::READY && b.size>0 && b.usize>=0) {
-        b.state=Block::WORKING;
-        release(job.mutex);
-        next=k;
-        break;
-      }
+// Reserve the next block under the state lock. No lock is held while
+// reading the archive, decompressing the block or checking its hashes.
+bool ExtractJob::selectBlock(size_t& next) {
+  std::lock_guard<std::mutex> guard(mutex);
+  const size_t count=state.blocks.size();
+  for (size_t i=0; i<count; ++i) {
+    size_t k=i+next;
+    if (k>=count) k-=count;
+    Block& block=state.blocks[k];
+    if (block.state==Block::State::READY && block.size>0 && block.usize>=0) {
+      block.state=Block::State::WORKING;
+      next=k;
+      return true;
     }
+  }
+  return false;
+}
+
+void decompressThread(ExtractJob& job) {
+  int jobNumber;
+  {
+    std::lock_guard<std::mutex> guard(job.mutex);
+    jobNumber=++job.job;
+  }
+
+  InputArchive in(job.options.archive.c_str(), job.options.password);
+  if (!in.isopen()) return;
+  StringBuffer out;
+  size_t next=0;
+  while (job.selectBlock(next)) {
     Block& b=job.state.blocks[next];
 
     // Get uncompressed size of block
@@ -68,25 +64,32 @@ ThreadReturn decompressThread(void* arg) {
       out.setLimit(b.usize);
       d.setOutput(&out);
       if (!d.findBlock(&mem)) error("archive block not found");
-      if (mem>job.maxMemory) job.maxMemory=mem;
+      {
+        std::lock_guard<std::mutex> guard(job.mutex);
+        if (mem>job.maxMemory) job.maxMemory=mem;
+      }
       while (d.findFilename()) {
         d.readComment();
-        while (out.size()<output_size && d.decompress(1<<14));
-        lock(job.mutex);
-        print_progress(job.total_size, job.total_done, job.options.summary);
-        if (job.options.summary<=0)
-          printf("[%d..%d] -> %1.0f\n", b.start, b.start+b.size-1,
-              out.size()+0.0);
-        release(job.mutex);
+        while (out.size()<output_size) {
+          if (!d.decompress(1<<14)) break;
+        }
+        {
+          std::lock_guard<std::mutex> guard(job.mutex);
+          print_progress(job.total_size, job.total_done, job.options.summary);
+          if (job.options.summary<=0)
+            printf("[%d..%d] -> %1.0f\n", b.start, b.start+b.size-1,
+                out.size()+0.0);
+        }
         if (out.size()>=output_size) break;
         d.readSegmentEnd();
       }
       if (out.size()<output_size) {
-        lock(job.mutex);
-        fflush(stdout);
-        fprintf(stderr, "output [%d..%d] %d of %d bytes\n",
-             b.start, b.start+b.size-1, int(out.size()), output_size);
-        release(job.mutex);
+        {
+          std::lock_guard<std::mutex> guard(job.mutex);
+          fflush(stdout);
+          fprintf(stderr, "output [%d..%d] %d of %d bytes\n",
+               b.start, b.start+b.size-1, int(out.size()), output_size);
+        }
         error("unexpected end of compressed data");
       }
 
@@ -105,11 +108,12 @@ ThreadReturn decompressThread(void* arg) {
         memcpy(sha1result, sha1.result(), 20);
         q+=job.state.fragments[j].usize;
         if (memcmp(sha1result, job.state.fragments[j].sha1, 20)) {
-          lock(job.mutex);
-          fflush(stdout);
-          fprintf(stderr, "Job %d: fragment %u size %d checksum failed\n",
-                 jobNumber, j, job.state.fragments[j].usize);
-          release(job.mutex);
+          {
+            std::lock_guard<std::mutex> guard(job.mutex);
+            fflush(stdout);
+            fprintf(stderr, "Job %d: fragment %u size %d checksum failed\n",
+                   jobNumber, j, job.state.fragments[j].usize);
+          }
           error("bad checksum");
         }
         ++b.extracted;
@@ -118,31 +122,28 @@ ThreadReturn decompressThread(void* arg) {
 
     // If out of memory, let another thread try
     catch (std::bad_alloc& e) {
-      lock(job.mutex);
+      std::lock_guard<std::mutex> guard(job.mutex);
       fflush(stdout);
       fprintf(stderr, "Job %d killed: %s\n", jobNumber, e.what());
-      b.state=Block::READY;
+      b.state=Block::State::READY;
       b.extracted=0;
       out.resize(0);
-      release(job.mutex);
-      return 0;
+      return;
     }
 
     // Other errors: assume bad input
     catch (std::exception& e) {
-      lock(job.mutex);
+      std::lock_guard<std::mutex> guard(job.mutex);
       fflush(stdout);
       fprintf(stderr, "Job %d: skipping [%u..%u] at %1.0f: %s\n",
               jobNumber, b.start+b.extracted, b.start+b.size-1,
               b.offset+0.0, e.what());
-      release(job.mutex);
       continue;
     }
 
     // Write the files in entries that point to this block
-    lock(job.write_mutex);
-    for (unsigned ip=0; ip<b.files.size(); ++ip) {
-      FileMap::iterator p=b.files[ip];
+    std::lock_guard<std::mutex> writing(job.write_mutex);
+    for (auto p : b.files) {
       if (p->second.date==0 || p->second.data<0
           || p->second.data>=int64_t(p->second.ptr.size()))
         continue;  // don't write
@@ -158,13 +159,12 @@ ThreadReturn decompressThread(void* arg) {
 
         // Close last opened file if different
         if (p!=job.lastdt) {
-          if (job.outf!=FPNULL) {
+          if (job.outf) {
             assert(job.lastdt!=job.state.entries.end());
             assert(job.lastdt->second.date);
             assert(job.lastdt->second.data
                    <int64_t(job.lastdt->second.ptr.size()));
-            fclose(job.outf);
-            job.outf=FPNULL;
+            job.outf.reset();
           }
           job.lastdt=job.state.entries.end();
         }
@@ -172,30 +172,26 @@ ThreadReturn decompressThread(void* arg) {
         // Open file for output
         if (job.lastdt==job.state.entries.end()) {
           string filename=renamePath(job.options, p->first);
-          assert(job.outf==FPNULL);
+          assert(!job.outf);
           if (p->second.data==0) {
             if (!job.options.dotest) makepath(filename);
             if (job.options.summary<=0) {
-              lock(job.mutex);
+              std::lock_guard<std::mutex> guard(job.mutex);
               print_progress(job.total_size, job.total_done, job.options.summary);
-              if (job.options.summary<=0) {
-                printf("> ");
-                printUTF8(filename.c_str());
-                printf("\n");
-              }
-              release(job.mutex);
+              printf("> ");
+              printUTF8(filename.c_str());
+              printf("\n");
             }
             if (!job.options.dotest) {
-              job.outf=fopen(filename.c_str(), WB);
-              if (job.outf==FPNULL) {
-                lock(job.mutex);
+              job.outf.open(filename.c_str(), WB);
+              if (!job.outf) {
+                std::lock_guard<std::mutex> guard(job.mutex);
                 printerr(filename.c_str());
-                release(job.mutex);
               }
 #ifndef unix
               else if ((p->second.attr&0x200ff)==0x20000+'w') {  // sparse?
                 DWORD br=0;
-                if (!DeviceIoControl(job.outf, FSCTL_SET_SPARSE,
+                if (!DeviceIoControl(job.outf.get(), FSCTL_SET_SPARSE,
                     NULL, 0, NULL, 0, &br, NULL))  // set sparse attribute
                   printerr(filename.c_str());
               }
@@ -203,10 +199,10 @@ ThreadReturn decompressThread(void* arg) {
             }
           }
           else if (!job.options.dotest)
-            job.outf=fopen(filename.c_str(), RBPLUS);  // update existing file
-          if (!job.options.dotest && job.outf==FPNULL) break;  // skip errors
+            job.outf.open(filename.c_str(), RBPLUS);  // update existing file
+          if (!job.options.dotest && !job.outf) break;  // skip errors
           job.lastdt=p;
-          assert(job.options.dotest || job.outf!=FPNULL);
+          assert(job.options.dotest || job.outf);
         }
         assert(job.lastdt==p);
 
@@ -244,42 +240,36 @@ ThreadReturn decompressThread(void* arg) {
         uint64_t nz=q;  // first nonzero byte in fragments to be written
         while (nz<q+usize && out.c_str()[nz]==0) ++nz;
         if (!job.options.dotest && (nz<q+usize || j+1==ptr.size())) {
-          fseeko(job.outf, offset, SEEK_SET);
-          fwrite(out.c_str()+q, 1, usize, job.outf);
+          fseeko(job.outf.get(), offset, SEEK_SET);
+          fwrite(out.c_str()+q, 1, usize, job.outf.get());
         }
         offset+=usize;
-        lock(job.mutex);
-        job.total_done+=usize;
-        release(job.mutex);
+        {
+          std::lock_guard<std::mutex> guard(job.mutex);
+          job.total_done+=usize;
+        }
 
         // Close file. If this is the last fragment then set date and attr.
         // Do not set read-only attribute in Windows yet.
         if (p->second.data==int64_t(ptr.size())) {
           assert(p->second.date);
           assert(job.lastdt!=job.state.entries.end());
-          assert(job.options.dotest || job.outf!=FPNULL);
+          assert(job.options.dotest || job.outf);
           if (!job.options.dotest) {
-            assert(job.outf!=FPNULL);
+            assert(job.outf);
             string fn=renamePath(job.options, p->first);
             int64_t attr=p->second.attr;
             int64_t date=p->second.date;
             if ((p->second.attr&0x1ff)=='w'+256) attr=0;  // read-only?
             if (p->second.data!=int64_t(p->second.ptr.size()))
               date=attr=0;  // not last frag
-            close(fn.c_str(), date, attr, job.outf);
-            job.outf=FPNULL;
+            close(fn.c_str(), date, attr, job.outf.release());
           }
           job.lastdt=job.state.entries.end();
         }
       } // end for j
     } // end for ip
-
-    // Last file
-    release(job.write_mutex);
-  } // end while true
-
-  // Last block
-  return 0;
+  }
 }
 
 }  // namespace zpaq

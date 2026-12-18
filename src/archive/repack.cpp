@@ -54,11 +54,10 @@ int createIndex(const Options& options, const ArchiveState& state, int64_t sz) {
   // Get salt
   char salt[32];
   if (state.versions[1].offset==32) {  // encrypted?
-    FP fp=fopen(subpart(options.archive, 1).c_str(), RB);
-    if (fp==FPNULL) error("cannot read part 1");
-    if (fread(salt, 1, 32, fp)!=32) error("cannot read salt");
+    FileHandle fp(subpart(options.archive, 1).c_str(), RB);
+    if (!fp) error("cannot read part 1");
+    if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
     salt[0]^='7'^'z';  // for index
-    fclose(fp);
   }
   InputArchive in(options.archive.c_str(), options.password);
   OutputArchive out(options.index, options.password, salt, 0);

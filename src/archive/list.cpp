@@ -18,8 +18,12 @@ static bool compareFragmentList(FileMap::const_iterator p, FileMap::const_iterat
   return p->first<q->first;
 }
 
-static void sumDirectorySizes(FileMap& entries) {
-  for (FileMap::iterator p=entries.begin(); p!=entries.end(); ++p) {
+// Count live entries during the existing pass, so a history with many
+// deletions does not reserve a listing slot for every tombstone.
+static size_t sumDirectorySizes(FileMap& entries) {
+  size_t live=0;
+  for (auto p=entries.begin(); p!=entries.end(); ++p) {
+    if (p->second.date) ++live;
     int len=p->first.size();
     if (len>0 && p->first[len]!='/') {
       for (int j=0; j<len; ++j) {
@@ -31,6 +35,7 @@ static void sumDirectorySizes(FileMap& entries) {
       }
     }
   }
+  return live;
 }
 
 static void orderFiles(const Options& options, ArchiveState& state,
@@ -73,9 +78,10 @@ int list(const Options& options) {
   if (options.files.size()) printf("%d external files.\n", int(state.external.size()));
   printf("\n");
 
-  sumDirectorySizes(state.entries);
+  const size_t live=sumDirectorySizes(state.entries);
   sumDirectorySizes(state.external);
   vector<FileMap::iterator> filelist;
+  filelist.reserve((options.all ? state.entries.size() : live)+state.external.size());
   orderFiles(options, state, filelist);
 
   // List

@@ -1,26 +1,29 @@
-# Validação da refatoração
+# Testes e validação do ZPAQ
 
-A referência local é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
+O [relatório de modernização C++14](cpp14/README.md) compara as alterações com a versão modular `519f83c`. Os dados históricos abaixo documentam a refatoração que antecedeu essa etapa. A referência da CLI e do formato continua sendo `9ab539f644e364f0d92e2918b90ce2534c75653f`. A validação usou macOS ARM64, Apple Clang 21.0.0, GNU Make 3.81 e Python 3.13.13, com `-Dunix -DNOJIT`. Os comandos partem da raiz do repositório.
 
 ## Reprodução
 
 | Comando | Resultado |
 |---|---|
 | `make clean && make -j4` | Compila o executável, a biblioteca estática e o manual. A limpeza remove somente produtos de compilação e teste conhecidos |
-| `make check` | Executa os quatro grupos abaixo. A primeira comparação reconstrói a referência usando o Git local |
+| `make check` | Executa as suítes funcionais, os contratos e a compatibilidade. A primeira comparação reconstrói a referência usando o Git local |
 | `make check-characterization` | Seis testes de fluxos completos e referências estáveis |
-| `make check-regression` | Dez testes de regressões históricas, cenários de falha, limites e concorrência |
+| `make check-regression` | Treze testes de regressões históricas, cenários de falha, índices, limites e concorrência |
 | `make check-contract` | Quatro testes da CLI e dois executáveis C++ de contrato, um consumidor público e outro de interfaces internas |
+| `make check-api` | Compila também o consumidor em C++11 com o cabeçalho de `9ab539f` e o executa com a nova biblioteca |
 | `make check-compat` | Três testes diferenciais, incluindo a matriz de leitura cruzada e a atualização alternada |
 | `make coverage-reference` | Executa o teste legado isoladamente e depois toda a suíte aplicável ao código original, incluindo o consumidor público |
 | `make coverage` | Reconstrói o perfil instrumentado do código modular, executa a suíte e verifica os pisos de linhas e ramos |
 | `make check-sanitize` | Roda a mesma suíte com AddressSanitizer e UndefinedBehaviorSanitizer, interrompendo a execução que detectar um erro |
+| `make check-tsan` | Executa a suíte em uma compilação separada com ThreadSanitizer, incluindo cancelamento e extração com várias threads |
+| `make benchmark` | Compara o executável e o leitor de índices com a versão modular em macOS. Grava amostras e resumos em `build/bench` |
 
-Os testes usam a biblioteca padrão de Python 3.9 ou posterior. Os consumidores de teste usam C++11. A comparação histórica exige que o objeto do Git esteja presente localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar compiladores ou flags, executar `make clean` antes da nova compilação.
+Os testes usam a biblioteca padrão de Python 3.9 ou posterior. O código de produção e os testes internos usam C++14. Os dois consumidores públicos usam C++11. A comparação histórica exige que o objeto do Git esteja presente localmente. A instrumentação usa Clang, `llvm-cov` e `llvm-profdata`, acessíveis pelo PATH ou por `xcrun`. A geração do manual requer `pod2man`. Ao trocar de compilador ou opções, executar `make clean`. As medições em `build/bench` são preservadas.
 
 Cada cenário da CLI usa um diretório temporário próprio, sem expansão por shell, e limita cada processo a 90 segundos. A suíte usa senhas de teste. A configuração de referência faz uma extração local dos fontes, sem checkout da árvore de trabalho e sem download. Os [arquivos de referência](../../tests/fixtures/README.md) ficam separados dos resultados gerados. Nenhum alvo do Makefile os atualiza.
 
-## Cobertura registrada
+## Cobertura da refatoração modular anterior
 
 Os valores de cada célula são percentuais de **linhas / ramos**. A primeira coluna reproduz o teste antigo com a mesma forma de contagem usada nas demais medições.
 
@@ -42,7 +45,7 @@ O cálculo inclui os cabeçalhos próprios e os ramos sem execução. Fontes dos
 
 Os resultados locais ficam em `build/coverage`, `build/coverage-reference` e `build/coverage-smoke`. Cada diretório contém um resumo JSON, os registros LCOV em `coverage.info`, um inventário combinado em `uncovered.txt` e páginas HTML por executável em `html`. Os quatro JSON desta pasta são registros da execução observada, mantidos separadamente das novas medições.
 
-## Evidências e limites
+## Evidências e limites da versão 519f83c
 
 - Os 23 testes Python e os dois programas C++ passaram no código modular, inclusive nas execuções instrumentadas. A versão original passou nos 23 testes e no consumidor público. O consumidor interno verifica as novas fronteiras e só se aplica à versão modular.
 - A [matriz de comportamentos](../behavior/README.md) associa cada cenário crítico e contrato especificado à sua verificação. Não houve divergência pendente na comparação após fixar a data de consulta do streaming. O teste de progresso mantém percentuais, ordem e retornos de carro e normaliza apenas o tempo estimado.

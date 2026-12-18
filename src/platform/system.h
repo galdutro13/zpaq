@@ -30,7 +30,6 @@
 #endif
 #endif
 #ifdef unix
-#define PTHREAD 1
 #include <sys/param.h>
 #include <sys/types.h>
 #include <sys/stat.h>

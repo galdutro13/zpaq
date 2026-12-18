@@ -278,6 +278,7 @@ void AES_CTR::encrypt(char* buf, int n, U64 offset) {
 static void pbkdf2(const char* pw, int pwLen, const char* salt, int saltLen,
                    int c, char* buf, int dkLen) {
   assert(c==1);
+  (void)c;  // Checked only in debug builds.
   assert(dkLen%32==0);
   assert(pwLen<=64);
 

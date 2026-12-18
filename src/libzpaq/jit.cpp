@@ -20,7 +20,8 @@ namespace libzpaq {
 // and set p=0, n=0 without allocating memory.
 void allocx(U8* &p, int &n, int newsize) {
 #ifdef NOJIT
-  p=0;
+  (void)newsize;
+  p=nullptr;
   n=0;
 #else
   if (p || n) {

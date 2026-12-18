@@ -14,12 +14,12 @@ class FragmentIndex;
 struct Update {
   vector<FileMap::iterator> candidates;
   vector<unsigned> blocklist;
-  int64_t total_size;
-  int64_t dedupesize;
-  unsigned blocksize, maxFragment, minFragment;
-  int errors;
-  Update(): total_size(0), dedupesize(0), blocksize(0), maxFragment(0),
-            minFragment(0), errors(0) {}
+  int64_t total_size = 0;
+  int64_t dedupesize = 0;
+  unsigned blocksize = 0;
+  unsigned maxFragment = 0;
+  unsigned minFragment = 0;
+  int errors = 0;
 };
 
 void packStreams(const Options& options, Update& update, CompressJob& job);

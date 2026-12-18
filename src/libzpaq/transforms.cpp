@@ -31,7 +31,7 @@ void e8e9(unsigned char* buf, int n) {
 //   args[0]=5..7 then it is assumed that E8E9 was already applied to
 //   both the input and sap and the input buffer is not modified.
 
-class LZBuffer: public libzpaq::Reader {
+class LZBuffer final: public libzpaq::Reader {
   libzpaq::Array<unsigned> ht;// hash table, confirm in low bits, or SA+ISA
   const unsigned char* in;    // input pointer
   const int checkbits;        // hash confirmation size or lg(ISA size)
@@ -90,7 +90,7 @@ public:
   LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap=0);
 
   // return 1 byte of compressed output (overrides Reader)
-  int get() {
+  int get() override {
     int c=-1;
     if (rpos==wpos) fill();
     if (rpos<wpos) c=buf[rpos++];
@@ -99,7 +99,7 @@ public:
   }
 
   // Read up to p[0..n-1] and return bytes read.
-  int read(char* p, int n);
+  int read(char* p, int n) override;
 };
 
 // LZ/BWT preprocessor for levels 1..3 compression and e8e9 filter.

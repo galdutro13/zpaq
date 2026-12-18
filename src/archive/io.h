@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/filesystem.h"
+#include <memory>
 
 namespace zpaq {
 
@@ -11,15 +12,10 @@ string subpart(string filename, int part);
 // Base of InputArchive and OutputArchive
 class ArchiveBase {
 protected:
-  libzpaq::AES_CTR* aes;  // NULL if not encrypted
-  FP fp;          // currently open file or FPNULL
+  FileHandle fp;
+  std::unique_ptr<libzpaq::AES_CTR> aes;  // empty for a plaintext archive
 public:
-  ArchiveBase(): aes(0), fp(FPNULL) {}
-  ~ArchiveBase() {
-    if (aes) delete aes;
-    if (fp!=FPNULL) fclose(fp);
-  }
-  bool isopen() {return fp!=FPNULL;}
+  bool isopen() const noexcept {return bool(fp);}
 };
 
 // An InputArchive supports encrypted reading
@@ -30,21 +26,21 @@ class InputArchive: public ArchiveBase, public libzpaq::Reader {
 public:
 
   // Open filename. If password then decrypt input.
-  InputArchive(const char* filename, const char* password=0);
+  InputArchive(const char* filename, const char* password=nullptr);
 
   // Read and return 1 byte or -1 (EOF)
-  int get() {
+  int get() override {
     error("get() not implemented");
     return -1;
   }
 
   // Read up to len bytes into obuf at current offset. Return 0..len bytes
   // actually read. 0 indicates EOF.
-  int read(char* obuf, int len) {
-    int nr=fread(obuf, 1, len, fp);
+  int read(char* obuf, int len) override {
+    int nr=fread(obuf, 1, len, fp.get());
     if (nr==0) {
       seek(0, SEEK_CUR);
-      nr=fread(obuf, 1, len, fp);
+      nr=fread(obuf, 1, len, fp.get());
     }
     if (nr==0) return 0;
     if (aes) aes->encrypt(obuf, nr, off);
@@ -56,7 +52,7 @@ public:
   void seek(int64_t p, int whence);
 
   // Like ftello()
-  int64_t tell() {
+  int64_t tell() const noexcept {
     return off;
   }
 };
@@ -65,27 +61,27 @@ public:
 class OutputArchive: public ArchiveBase, public libzpaq::Writer {
   int64_t off;    // preceding multi-part bytes
   unsigned ptr;   // write pointer in buf: 0 <= ptr <= BUFSIZE
-  enum {BUFSIZE=1<<16};
+  static constexpr unsigned BUFSIZE=1<<16;
   char buf[BUFSIZE];  // I/O buffer
 public:
 
   // Open. If password then encrypt output.
-  OutputArchive(const char* filename, const char* password=0,
-                const char* salt_=0, int64_t off_=0);
+  OutputArchive(const char* filename, const char* password=nullptr,
+                const char* salt_=nullptr, int64_t off_=0);
 
   // Write pending output
   void flush() {
-    assert(fp!=FPNULL);
-    if (aes) aes->encrypt(buf, ptr, ftello(fp)+off);
-    fwrite(buf, 1, ptr, fp);
+    assert(fp);
+    if (aes) aes->encrypt(buf, ptr, ftello(fp.get())+off);
+    fwrite(buf, 1, ptr, fp.get());
     ptr=0;
   }
 
   // Position the next read or write offset to p.
   void seek(int64_t p, int whence) {
-    if (fp!=FPNULL) {
+    if (fp) {
       flush();
-      fseeko(fp, p, whence);
+      fseeko(fp.get(), p, whence);
     }
     else if (whence==SEEK_SET) off=p;
     else off+=p;  // assume at end
@@ -93,13 +89,13 @@ public:
 
   // Return current file offset.
   int64_t tell() const {
-    if (fp!=FPNULL) return ftello(fp)+ptr;
+    if (fp) return ftello(fp.get())+ptr;
     else return off;
   }
 
   // Write one byte
-  void put(int c) {
-    if (fp==FPNULL) ++off;
+  void put(int c) override {
+    if (!fp) ++off;
     else {
       if (ptr>=BUFSIZE) flush();
       buf[ptr++]=c;
@@ -107,25 +103,25 @@ public:
   }
 
   // Write buf[0..n-1]
-  void write(const char* ibuf, int len) {
-    if (fp==FPNULL) off+=len;
+  void write(const char* ibuf, int len) override {
+    if (!fp) off+=len;
     else while (len-->0) put(*ibuf++);
   }
 
-  // Flush output and close
+  // Only explicit close commits the buffered tail. On error, the file
+  // owner closes the descriptor without appending any pending bytes.
   void close() {
-    if (fp!=FPNULL) {
+    if (fp) {
       flush();
-      fclose(fp);
+      fp.reset();
     }
-    fp=FPNULL;
   }
 };
 
 // For libzpaq output to a string less than 64K chars
 struct StringWriter: public libzpaq::Writer {
   string s;
-  void put(int c) {
+  void put(int c) override {
     if (s.size()>=65535) error("string too long");
     s+=char(c);
   }

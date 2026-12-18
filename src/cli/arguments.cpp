@@ -6,11 +6,11 @@ namespace zpaq {
 
 #define ZPAQ_VERSION "7.15"
 
-static const char* hashPassword(const char* text, char digest[32]) {
+static const char* hashPassword(const char* text, PasswordHash& digest) {
   libzpaq::SHA256 sha256;
   for (const char* p=text; *p; ++p) sha256.put(*p);
-  memcpy(digest, sha256.result(), 32);
-  return digest;
+  memcpy(digest.data(), sha256.result(), digest.size());
+  return digest.data();
 }
 
 // Consume the numeric version or the date and its optional time components.

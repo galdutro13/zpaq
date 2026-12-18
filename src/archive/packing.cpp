@@ -23,8 +23,8 @@ void packStreams(const Options& options, Update& update, CompressJob& job) {
       printUTF8(p->first.c_str());
       printf(" %1.0f\n", p->second.size+0.0);
     }
-    FP in=fopen(p->first.c_str(), RB);
-    if (in==FPNULL) {
+    FileHandle in(p->first.c_str(), RB);
+    if (!in) {
       printerr(p->first.c_str());
       update.total_size-=p->second.size;
       ++update.errors;
@@ -34,7 +34,7 @@ void packStreams(const Options& options, Update& update, CompressJob& job) {
     const int BUFSIZE=4096;
     char buf[BUFSIZE];
     while (true) {
-      int r=fread(buf, 1, BUFSIZE, in);
+      int r=fread(buf, 1, BUFSIZE, in.get());
       sb.write(buf, r);
       i+=r;
       if (r==0 || sb.size()+BUFSIZE>update.blocksize) {
@@ -55,9 +55,8 @@ void packStreams(const Options& options, Update& update, CompressJob& job) {
       }
       if (r==0) break;
     }
-    fclose(in);
   }
-  job.write(sb, 0, "");  // signal end of input
+  job.write(sb, nullptr, "");  // signal end of input
 }
 
 void packFragments(const Options& options, ArchiveState& state, Update& update,
@@ -76,7 +75,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
 
   // For each file to be added
   for (unsigned fi=0; fi<=update.candidates.size(); ++fi) {
-    FP in=FPNULL;
+    FileHandle in;
     const int BUFSIZE=4096;  // input buffer
     char buf[BUFSIZE];
     int bufptr=0, buflen=0;  // read pointer and limit
@@ -86,8 +85,8 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
 
       // Open input file
       bufptr=buflen=0;
-      in=fopen(p->first.c_str(), RB);
-      if (in==FPNULL) {  // skip if not found
+      in.open(p->first.c_str(), RB);
+      if (!in) {  // skip if not found
         p->second.date=0;
         update.total_size-=p->second.size;
         printerr(p->first.c_str());
@@ -110,9 +109,9 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         int c1=0;  // previous byte
         unsigned h=0;  // rolling hash for finding fragment boundaries
         libzpaq::SHA1 sha1;
-        assert(in!=FPNULL);
+        assert(in);
         while (true) {
-          if (bufptr>=buflen) bufptr=0, buflen=fread(buf, 1, BUFSIZE, in);
+          if (bufptr>=buflen) bufptr=0, buflen=fread(buf, 1, BUFSIZE, in.get());
           if (bufptr>=buflen) c=EOF;
           else c=(unsigned char)buf[bufptr++];
           if (c!=EOF) {
@@ -224,7 +223,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
                 unsigned(state.fragments.size())-frags, unsigned(state.fragments.size())-1,
                 unsigned(sb.size()), m.c_str());
           if (options.method[0]!='i')
-            job.write(sb, fn.c_str(), m.c_str());
+            job.write(sb, fn.c_str(), m);
           else {  // index: don't compress data
             job.csize.push_back(sb.size());
             sb.resize(0);
@@ -252,7 +251,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
       if (fi<update.candidates.size()) {
         if (htptr==0) {
           htptr=state.fragments.size();
-          state.fragments.push_back(Fragment(sha1result, sz));
+          state.fragments.emplace_back(sha1result, sz);
           htinv.update();
           fsize+=sz;
         }
@@ -278,13 +277,10 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         if (fsize!=p->second.size) printf(" -> %1.0f", fsize+0.0);
         printf("\n");
       }
-      assert(in!=FPNULL);
-      fclose(in);
-      in=FPNULL;
     }
   }  // end for each file fi
   assert(sb.size()==0);
-  job.write(sb, 0, "");  // signal end of input
+  job.write(sb, nullptr, "");  // signal end of input
 }
 
 }  // namespace zpaq
