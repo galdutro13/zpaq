@@ -16,6 +16,10 @@
 #endif
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/comp.hpp"
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && \
+    !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS)
+#include "aarch64/deferred.hpp"
+#endif
 #include "aarch64/policy.hpp"
 #ifndef ZPAQ_A64_FUSION
 #define ZPAQ_A64_FUSION 3
@@ -61,11 +65,9 @@ void Predictor::initForCodec([[maybe_unused]] unsigned direction) {
 }
 
 #ifdef ZPAQ_JIT_A64
-// Only at a byte boundary. Larger images are optional. A rejected extension
-// leaves the existing bit loop available, including after cache saturation.
-bool Predictor::bindByte(unsigned direction) {
-  if (pcode_size<0 || (pcode_size&(a64::noExtension|a64::compact))) return false;
-  if (pcode && (pcode_size&direction)) return true;
+// Availability checks and actual binding must request the same image.
+// The dword at H[input+255] cannot alias H[0] or H[1] at this size.
+static a64::ModelOptions byteOptions(unsigned direction,ZPAQL& z,size_t words,a64::ModelBytes model) {
   a64::ModelOptions options;
 #ifdef ZPAQ_A64_EAGER
   options.fusion=a64::encodeByte|a64::decodeByte;
@@ -73,6 +75,25 @@ bool Predictor::bindByte(unsigned direction) {
   options.fusion=direction;
 #endif
   if (options.fusion&a64::encodeByte) options.early=ZPAQ_A64_EARLY;
+#if !defined(ZPAQ_A64_NO_PAIR_HASH)
+  if (options.pair && words>=512 && a64::hasCssc() && a64::pairShape(model)) {
+    options.program=a64::pairProgram(z);
+#if defined(ZPAQ_A64_NO_ORDER)
+    if (options.program==a64::PairProgram::order) options.program=a64::PairProgram::none;
+#endif
+#if defined(ZPAQ_A64_NO_LZ_HASH)
+    if (options.program==a64::PairProgram::lz) options.program=a64::PairProgram::none;
+#endif
+  }
+#endif
+  return options;
+}
+
+// Only at a byte boundary. Larger images are optional. A rejected extension
+// leaves the existing bit loop available, including after cache saturation.
+bool Predictor::bindByte(unsigned direction) {
+  if (pcode_size<0 || (pcode_size&(a64::noExtension|a64::compact))) return false;
+  if (pcode && (pcode_size&direction)) return true;
   a64::CacheReport* report=nullptr;
 #ifdef ZPAQ_A64_TRACE
   a64::CacheReport lookup;
@@ -80,6 +101,7 @@ bool Predictor::bindByte(unsigned direction) {
   const auto started=a64::trace::Clock::now();
 #endif
   const auto model=a64::ModelBytes{&z.header[6],size_t(z.cend-6)};
+  const auto options=byteOptions(direction,z,z.h.size(),model);
   const auto image=a64::compileModel(model,options,report);
 #ifdef ZPAQ_A64_TRACE
   std::fprintf(stderr,"@@extension %u %u %u %s %d %d %d %lld\n",direction,
@@ -93,7 +115,7 @@ bool Predictor::bindByte(unsigned direction) {
 #endif
   if (image) {
     pcode=image.start;
-    pcode_size=image.update|options.fusion;
+    pcode_size=image.update|options.fusion|a64::pairBits(options.program);
     return true;
   }
   if (!pcode) {
@@ -115,13 +137,7 @@ void Predictor::offer(unsigned direction, size_t symbols, bool eligible) {
   const auto model=a64::ModelBytes{&z.header[6],size_t(z.cend-6)};
   const auto left=forecast(unit,{&z.header[6],size_t(z.hend-6)},symbols);
   const auto plain=availability({a64::modelTarget({}),{},model});
-  a64::ModelOptions opt;
-#ifdef ZPAQ_A64_EAGER
-  opt.fusion=a64::encodeByte|a64::decodeByte;
-#else
-  opt.fusion=direction;
-#endif
-  if (opt.fusion&a64::encodeByte) opt.early=ZPAQ_A64_EARLY;
+  const auto opt=byteOptions(direction,z,z.h.size(),model);
   const auto tuned=eligible && (direction&ZPAQ_A64_FUSION)
       ? availability({a64::modelTarget(opt),{},model}) : a64::Presence::full;
   auto price=estimate(unit,z.header[6],z.hend-z.hbegin);
@@ -190,6 +206,26 @@ size_t Decoder::estimateSymbols(int n, bool atHeader) {
 // Recreate the state visible during the final HCOMP callback, including
 // the prefix before the eighth bit. Exceptions leave the same partial state.
 void Predictor::finishByte(int c) {
+  // A successful paired byte has already updated M, H, R and both
+  // context words. No intermediate state was visible outside the call.
+  if (pcode_size>0 && (pcode_size&a64::pairMask)) {
+    z.d=1;
+    z.a=h[1];
+    if ((pcode_size&a64::pairMask)==a64::pairBits(a64::PairProgram::order)) {
+      z.b=--z.c;
+      z.pc=z.hbegin+int(sizeof a64::orderOne)-1;
+    }
+    else {
+      z.b=z.c--;
+      z.f=z.r[1]>1 && z.r[2]<64;
+      z.pc=z.hbegin+int(sizeof a64::lzParse)-1;
+    }
+#ifdef ZPAQ_A64_TRACE
+    ++a64::trace::counts.h;
+    ++a64::trace::counts.one;
+#endif
+    return;
+  }
   c8=256+c;
   hmap4=0x108|(c&0xf0)|((c>>1)&7);
   z.run(c);
@@ -257,6 +293,8 @@ int Decoder::decompress() {
           typeid(*this)==typeid(Decoder) && pr.bindByte(a64::decodeByte)) {
         U8* bytes=reinterpret_cast<U8*>(&buf[rpos]);
         a64::RangeFrame frame{pr.st.ns,pr.dt,low,high,curr,nullptr};
+        if (pr.pcode_size&a64::pairMask)
+          frame.hash={&pr.z.m[0],&pr.z.h[0],pr.z.c,U32(pr.z.m.size()-1),&pr.z.r[0]};
         const int c=a64::invoke<a64::ByteFunction>(pr.pcode+a64::decodeOffset,
             pr.comp,pr.p,pr.h,&frame,bytes,pr.squasht+2048,pr.stretcht,pr.dt2k);
         assert(c<=255 && frame.next>=bytes && frame.next<=bytes+32);
@@ -428,6 +466,20 @@ bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
         if (output.rcode && count-i>1) {
           runBatch(output,U32(count-i));
           break;
+        }
+#endif
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && \
+    !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS)
+        if (const int used=DeferredLiterals::take(output,
+              reinterpret_cast<const U8*>(&buf[rpos]),count-i)) {
+          curr-=used;
+          rpos+=used;
+          i+=used-1;
+#ifdef ZPAQ_A64_TRACE
+          a64::trace::counts.p+=used;
+          a64::trace::counts.literals+=used;
+#endif
+          continue;
         }
 #endif
         --curr;
@@ -836,6 +888,8 @@ void Encoder::compress(int c) {
             pr.bindByte(a64::encodeByte) && dest.al>=dest.wpos && dest.al-dest.wpos>=32) {
           U8* bytes=dest.p+dest.wpos;
           a64::RangeFrame frame{pr.st.ns,pr.dt,low,high,U32(c),nullptr};
+          if (pr.pcode_size&a64::pairMask)
+            frame.hash={&pr.z.m[0],&pr.z.h[0],pr.z.c,U32(pr.z.m.size()-1),&pr.z.r[0]};
           const int result=a64::invoke<a64::ByteFunction>(pr.pcode+a64::encodeOffset,
               pr.comp,pr.p,pr.h,&frame,bytes,pr.squasht+2048,pr.stretcht,pr.dt2k);
           assert(result==c && frame.next>=bytes && frame.next<=bytes+32);

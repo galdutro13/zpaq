@@ -357,3 +357,54 @@ The `plain` observer compares a derived buffer with an exact buffer,
 including open cursors, initial allocation, output limits, short headers,
 unusual frame splits, checksums, truncations and multiple blocks.
 `faults.py` also forces speculative allocation failure in the codec.
+
+### Fused ICM and ISSE contexts
+
+For the matched two-component model the emitter can update the two hashes
+inside the successful byte entry. This requires FEAT_CSSC, ISSE reading
+the first component, at least 512 words in H and an exact byte comparison
+with one of two HCOMP programs. They are the 18-byte program in
+`x0,3ci1` and the 85-byte program in `x0,2,12,0,7,21,1c0,0,511i2`.
+The program identifier distinguishes the images even when COMP alone is
+identical. Both admission and compilation compute this identifier from
+the same inputs. Pointers and the circular memory mask belong to the
+current call. A failed byte never commits the context update.
+
+`ZPAQ_A64_NO_PAIR_HASH` disables both implicit updates. To disable just
+one type, use `ZPAQ_A64_NO_LZ_HASH` or `ZPAQ_A64_NO_ORDER`.
+`ZPAQ_A64_PAIR_LOOP` selects a compact loop instead of the expanded
+byte. `ZPAQ_A64_DUO=0` uses the general byte kernel. These switches
+affect the AArch64 backend only.
+
+The `a64-paired` observer checks modified programs of the same length,
+mutated guards, small and wrapping memories, the parser's boundary states,
+fallback to bit entries within a stream, cache separation and both coding
+directions. In tracing builds H_calls includes implicit updates. H_implicit
+reports them separately and vm_entries counts actual calls to an executable
+VM image.
+
+
+In the expanded form all eight bits retain the lower and upper
+arithmetic range tests. A failed check transfers to a common recovery
+fragment. It saves the prediction that just failed, leaves its training
+pending and returns the exact prefix and position. Normal execution
+commits the predictions at the last bit. This depends on having
+independent component tables and no externally visible calls inside a
+fused byte.
+
+### Literal runs before PCOMP code publication
+
+In the adaptive combined build a program can spend its first bytes in
+the interpreter. For the exact 302-byte lazy2 signature the decoder can
+transfer consecutive literals in C++ while counting down this interval.
+It checks the literal state, the length, the residual bits and all three
+buffer limits. It stops before a flush or a refill, at the ring boundary
+or at the exact byte due for code publication. It never handles a match,
+a header, EOF, a refused JIT or an already bound program. The special
+case leaves the interpreter's post-HALT state, including R, B, F and PC.
+P_literals counts these bytes separately in diagnostic builds. Define
+ZPAQ_A64_NO_LITERALS to measure the previous behavior.
+
+Run a64-deferred to compare each run with repeated execute() calls.
+The a64-lazy writer tests also force deferred PCOMP and check throw
+positions, reader and output cursors, decoder state and digest.

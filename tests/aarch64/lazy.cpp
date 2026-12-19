@@ -2,6 +2,7 @@
 #include "observe.hpp"
 #include "abi.hpp"
 #include "libzpaq/aarch64/vm.hpp"
+#include "libzpaq/aarch64/policy.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -271,7 +272,7 @@ struct ReaderState {
   FailingSink output;
   SHA1 sum;
   Decompresser decoder;
-  ReaderState(const StringBuffer& archive, int failAt, bool native) : output(failAt) {
+  ReaderState(const StringBuffer& archive, int failAt, bool native, bool delayed=false) : output(failAt) {
     data.write(archive.c_str(), int(archive.size()));
     decoder.setInput(&data);
     decoder.setOutput(&output);
@@ -285,7 +286,7 @@ struct ReaderState {
       vm.bindVm(-2);
       require(vm.rcode, "PCOMP binding");
     } else
-      vm.rcode_size = -1;
+      vm.rcode_size = delayed ? jit::policy::stay : -1;
   }
   bool run() {
     try {
@@ -296,7 +297,7 @@ struct ReaderState {
     }
   }
 };
-static void failures() {
+static void failures(bool delayed=false) {
   int count = 0;
   for (bool random : {false, true}) {
     StringBuffer raw, archive;
@@ -304,7 +305,7 @@ static void failures() {
     compressBlock(&raw, &archive, "x0,1,5,0,3,20");
     for (int failAt = 1; failAt <= 25; ++failAt) {
       location = std::string(random ? "random" : "periodic") + " fail=" + std::to_string(failAt);
-      ReaderState a(archive, failAt, false), b(archive, failAt, true);
+      ReaderState a(archive, failAt, false), b(archive, failAt, !delayed, delayed);
       bool failed = a.run();
       compare(failed, b.run(), "propagated exception");
       compare(failed, failAt <= 24, "write attempt");
@@ -391,6 +392,9 @@ int main() try {
   streams(code);
   edges(code);
   failures();
+#if defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3
+  failures(true);
+#endif
   comments();
   require(matches && literals && stops == matches + literals, "missing OUT type");
   std::printf("lazy2 signature=%zu calls=%zu ABI=%zu match OUT=%zu literal OUT=%zu OK\n",

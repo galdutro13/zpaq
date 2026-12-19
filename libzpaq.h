@@ -1081,6 +1081,8 @@ public:
 private:
   friend class Decoder;
   friend class PostProcessor;
+  friend struct DeferredLiterals;
+  friend class Encoder;
   friend class Predictor;  // May defer HCOMP compilation without changing object layout.
   // Machine state for executing HCOMP
   Array<U8> m;        // memory array M for HCOMP

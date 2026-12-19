@@ -484,7 +484,9 @@
   void fastDecRange() {
     emit(0x6b19037fu);  // cmp w27, w25
     emit(0x7a5a2362u);  // ccmp w27, w26, #2, hs
-    emit(0x54000189u);  // b.ls 1f
+  }
+
+  void rangeError() {
     emit(0x29026a79u);  // stp w25, w26, [x19, #16]
     emit(0xb9001a7bu);  // str w27, [x19, #24]
     emit(0xf9001274u);  // str x20, [x19, #32]
@@ -792,8 +794,6 @@
     emit(0x8b2c4f0eu);  // add x14, x24, w12, uxtw #3
     emit(0x294041cfu);  // ldp w15, w16, [x14]
     emit(0x53087db1u);  // lsr w17, w13, #8
-    emit(0xf9000406u);  // str x6, [x0, #8]
-    emit(0xf9003c0cu);  // str x12, [x0, #120]
     emit(0x78f15ab1u);  // ldrsh w17, [x21, w17, uxtw #1]
     emit(0x531a6603u);  // lsl w3, w16, #6
     emit(0x1b110de3u);  // madd w3, w15, w17, w3
@@ -801,7 +801,6 @@
     emit(0x1acb6063u);  // smax w3, w3, w11
     emit(0x1aca6863u);  // smin w3, w3, w10
     emit(0x7863d8a4u);  // ldrh w4, [x5, w3, sxtw #1]
-    emit(0x29000c31u);  // stp w17, w3, [x1]
     emit(0x4b19034bu);  // sub w11, w26, w25
     emit(0x531f788au);  // lsl w10, w4, #1
     emit(0x3200014au);  // orr w10, w10, #1
@@ -837,6 +836,9 @@
     emit(0x290041cfu);  // stp w15, w16, [x14]
     emit(0x0b1c047cu);  // add w28, w3, w28, lsl #1
     emit(0x0b090469u);  // add w9, w3, w9, lsl #1
+  }
+
+  void pairRepeat() {
     emit(0x7100413fu);  // cmp w9, #16
   }
 
@@ -870,4 +872,109 @@
     emit(0xbc644820u);  // ldr s0, [x1, w4, uxtw]
     emit(0xbc2c4820u);  // str s0, [x1, w12, uxtw]
     emit(0xbc2e49a0u);  // str s0, [x13, w14, uxtw]
+  }
+
+  void implicitOrderOne() {
+    emit(0x5104038au);  // sub w10, w28, #256
+    emit(0xa9432267u);  // ldp x7, x8, [x19, #48]
+    emit(0x2948326bu);  // ldp w11, w12, [x19, #64]
+    emit(0x5100056bu);  // sub w11, w11, #1
+    emit(0x0a0b018cu);  // and w12, w12, w11
+    emit(0x382c48eau);  // strb w10, [x7, w12, uxtw]
+    emit(0x1103fd4du);  // add w13, w10, #255
+    emit(0xb82d590bu);  // str w11, [x8, w13, uxtw #2]
+    emit(0x1108014cu);  // add w12, w10, #512
+    emit(0x528060adu);  // mov w13, #773
+    emit(0x1b0d7d8cu);  // mul w12, w12, w13
+    emit(0x2900311fu);  // stp wzr, w12, [x8]
+    emit(0x2900305fu);  // stp wzr, w12, [x2]
+  }
+
+  void implicitLzPair() {
+    emit(0x5104038au);  // sub w10, w28, #256
+    emit(0xa9432267u);  // ldp x7, x8, [x19, #48]
+    emit(0x2948326bu);  // ldp w11, w12, [x19, #64]
+    emit(0xf9402666u);  // ldr x6, [x19, #72]
+    emit(0x5100056bu);  // sub w11, w11, #1
+    emit(0x0a0b018eu);  // and w14, w12, w11
+    emit(0x382e48eau);  // strb w10, [x7, w14, uxtw]
+    emit(0x1103fd4du);  // add w13, w10, #255
+    emit(0xb82d590bu);  // str w11, [x8, w13, uxtw #2]
+    emit(0x1100056du);  // add w13, w11, #1
+    emit(0x0a0c01adu);  // and w13, w13, w12
+    emit(0x386d48edu);  // ldrb w13, [x7, w13, uxtw]
+    emit(0x2940bcceu);  // ldp w14, w15, [x6, #4]
+    emit(0x710005dfu);  // cmp w14, #1
+    emit(0x54000148u);  // b.hi 1f
+    emit(0x54000060u);  // b.eq 2f
+    emit(0x52800deeu);  // mov w14, #111
+    emit(0x14000008u);  // b 3f
+    emit(0x2a0a03efu);  // mov w15, w10
+    emit(0x53067d4eu);  // lsr w14, w10, #6
+    emit(0x7100fd5fu);  // cmp w10, #63
+    emit(0x1a8a81ceu);  // csel w14, w14, w10, hi
+    emit(0x110009ceu);  // add w14, w14, #2
+    emit(0x14000002u);  // b 3f
+    emit(0x510005ceu);  // sub w14, w14, #1
+    emit(0x2900bcceu);  // stp w14, w15, [x6, #4]
+    emit(0x528060acu);  // mov w12, #773
+    emit(0x52801ff0u);  // mov w16, #255
+    emit(0x53067df1u);  // lsr w17, w15, #6
+    emit(0x710005dfu);  // cmp w14, #1
+    emit(0x1a908230u);  // csel w16, w17, w16, hi
+    emit(0x1a8f81d1u);  // csel w17, w14, w15, hi
+    emit(0x53067debu);  // lsr w11, w15, #6
+    emit(0x7a418962u);  // ccmp w11, #1, #2, hi
+    emit(0x11080210u);  // add w16, w16, #512
+    emit(0x1b0c4610u);  // madd w16, w16, w12, w17
+    emit(0x1a903150u);  // csel w16, w10, w16, lo
+    emit(0x11080210u);  // add w16, w16, #512
+    emit(0x1b0c7e10u);  // mul w16, w16, w12
+    emit(0x11080151u);  // add w17, w10, #512
+    emit(0x0b110211u);  // add w17, w16, w17
+    emit(0x110801adu);  // add w13, w13, #512
+    emit(0x1b0c3631u);  // madd w17, w17, w12, w13
+    emit(0x1b0c7e31u);  // mul w17, w17, w12
+    emit(0x29004510u);  // stp w16, w17, [x8]
+    emit(0x29004450u);  // stp w16, w17, [x2]
+  }
+
+  void pairRemember() {
+    emit(0xf9000406u);  // str x6, [x0, #8]
+    emit(0xf9003c0cu);  // str x12, [x0, #120]
+    emit(0x29000c31u);  // stp w17, w3, [x1]
+  }
+
+  void pairEncode() {
+    emit(0x53071f63u);  // ubfx w3, w27, #7, #1
+    emit(0x7219037fu);  // tst w27, #128
+    emit(0x531f7b7bu);  // lsl w27, w27, #1
+    emit(0x1a9a115au);  // csel w26, w10, w26, ne
+    emit(0x1a8a1739u);  // csinc w25, w25, w10, ne
+  }
+
+  void pairWrite() {
+    emit(0x4a19034au);  // eor w10, w26, w25
+    emit(0x72081d5fu);  // tst w10, #0xff000000
+    emit(0x54000101u);  // b.ne 3f
+    emit(0x53187f4au);  // lsr w10, w26, #24
+    emit(0x3800168au);  // strb w10, [x20], #1
+    emit(0x53185f5au);  // lsl w26, w26, #8
+    emit(0x32001f5au);  // orr w26, w26, #255
+    emit(0x53185f39u);  // lsl w25, w25, #8
+    emit(0x11c40739u);  // umax w25, w25, #1
+    emit(0x17fffff7u);  // b 2b
+  }
+
+  void pairRead() {
+    emit(0x4a19034au);  // eor w10, w26, w25
+    emit(0x72081d5fu);  // tst w10, #0xff000000
+    emit(0x54000101u);  // b.ne 3f
+    emit(0x3840168au);  // ldrb w10, [x20], #1
+    emit(0x2a1b215bu);  // orr w27, w10, w27, lsl #8
+    emit(0x53185f5au);  // lsl w26, w26, #8
+    emit(0x32001f5au);  // orr w26, w26, #255
+    emit(0x53185f39u);  // lsl w25, w25, #8
+    emit(0x11c40739u);  // umax w25, w25, #1
+    emit(0x17fffff7u);  // b 2b
   }

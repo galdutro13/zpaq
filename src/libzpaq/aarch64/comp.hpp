@@ -3,6 +3,7 @@
 #pragma once
 #include "options.hpp"
 #include "model.hpp"
+#include "pairs.hpp"
 #include "cache.hpp"
 #include "fragments.hpp"
 #include <system_error>
@@ -16,8 +17,9 @@ static_assert(sizeof(Component) == 112 && alignof(Component) == 8 &&
               offsetof(Component, cm) == 40 && offsetof(Component, ht) == 64 &&
               offsetof(Component, a16) == 88);
 static_assert(std::is_same_v<U32, Word> && std::is_same_v<U8, Byte> &&
-              std::is_standard_layout_v<Array<Word>> && std::is_standard_layout_v<Array<Byte>> &&
-              std::is_standard_layout_v<Array<U16>> && sizeof(int) == 4 && sizeof(short) == 2);
+              std::is_standard_layout_v<Array<Word>> &&
+              std::is_standard_layout_v<Array<Byte>> && std::is_standard_layout_v<Array<U16>> &&
+              sizeof(int) == 4 && sizeof(short) == 2);
 using Prediction = int (*)(Component*, int*, Word*, int, int, U16*, short*, int*);
 using Training = void (*)(Component*, int*, Word*, int, int, U16*, Byte*, int*);
 
@@ -37,7 +39,8 @@ inline bool hasCssc() noexcept {
 // The low two bits of a bound predictor's aligned update offset advertise
 // the presence of the byte entries. A rejected extension is tried only once.
 inline constexpr int noExtension = 1 << 30;
-inline constexpr int updateMask = 0x1ffffffc;
+inline constexpr int updateMask = trainingMask;
+static_assert(!(pairMask & (noExtension | compact)));
 inline constexpr int encodeOffset = 4, decodeOffset = 8;
 inline constexpr Word earlyIcm = 1, earlyIsse = 2;
 struct RangeFrame {
@@ -46,17 +49,31 @@ struct RangeFrame {
   Word low, high, current;
   Byte* next;
   Word prefix = 1, history = 1;
+  struct HashState {
+    Byte* m;
+    Word* h;
+    Word c, mask;
+    Word* r;
+  } hash{};
 };
 static_assert(offsetof(RangeFrame, dt) == 8 && offsetof(RangeFrame, low) == 16 &&
               offsetof(RangeFrame, high) == 20 && offsetof(RangeFrame, current) == 24 &&
               offsetof(RangeFrame, next) == 32 && offsetof(RangeFrame, prefix) == 40 &&
               offsetof(RangeFrame, history) == 44);
+static_assert(offsetof(RangeFrame, hash) == 48 && offsetof(RangeFrame::HashState, h) == 8 &&
+              offsetof(RangeFrame::HashState, c) == 16 &&
+              offsetof(RangeFrame::HashState, mask) == 20 &&
+              offsetof(RangeFrame::HashState, r) == 24);
 using ByteFunction = int (*)(Component*, int*, Word*, RangeFrame*, Byte*, U16*, short*, int*);
 enum class MixKernel { scalar, neon, dual, automatic };
 struct ModelOptions {
   Word fusion = 0, early = 0;
+  PairProgram program = PairProgram::none;
   constexpr bool valid() const noexcept {
-    return fusion <= 3 && early <= 3 && history <= 3 && Word(mix) <= Word(MixKernel::automatic);
+    return fusion <= 3 && early <= 3 && history <= 3 &&
+           Word(mix) <= Word(MixKernel::automatic) &&
+           (program == PairProgram::none ||
+            (fusion && pair && (program == PairProgram::order || program == PairProgram::lz)));
   }
 #ifdef ZPAQ_A64_DUO
   bool pair = bool(ZPAQ_A64_DUO);
@@ -125,14 +142,17 @@ class ModelCompiler final : private Fragments {
         mixUpdInit();
         // Compute the overlapping tail from the pre-training weights. The
         // common lanes receive the exact same result, never a second update.
-        if (overlap) tailLoad();
-        for (; lane + 4 <= mul; lane += 4) mixUpdQuad();
+        if (overlap)
+          tailLoad();
+        for (; lane + 4 <= mul; lane += 4)
+          mixUpdQuad();
         if (overlap) {
           tailStore();
           lane = mul;
         }
       }
-      if (lane < mul) mixUpdTail();
+      if (lane < mul)
+        mixUpdTail();
       for (; lane < mul; ++lane)
         if (special)
           mixUpdCssc();
@@ -143,17 +163,20 @@ class ModelCompiler final : private Fragments {
       mixPredict();
       if (vector) {
         mixVecStart();
-        if (dual) mixAuxStart();
+        if (dual)
+          mixAuxStart();
         for (; lane + 4 <= mul; lane += 4)
           if (dual && (lane & 4))
             mixAuxQuad();
           else
             mixPredQuad();
-        if (dual) mixAuxCombine();
+        if (dual)
+          mixAuxCombine();
         mixVecReduce();
       } else
         mixPredInit();
-      for (; lane < mul; ++lane) mixPredScalar();
+      for (; lane < mul; ++lane)
+        mixPredScalar();
       mixScale();
       if (special)
         mixClampCssc();
@@ -163,7 +186,8 @@ class ModelCompiler final : private Fragments {
   }
   void train(Word limit) {
     trainStart();
-    if (!options.immediate) trainLimit();
+    if (!options.immediate)
+      trainLimit();
     trainCount();
     if (options.immediate)
       cmp(WReg(14), Imm12(limit));
@@ -174,77 +198,78 @@ class ModelCompiler final : private Fragments {
   void component(const Byte* p, bool update) {
     bits = p[1];
     switch (*p) {
-      case CONS:
-        break;  // Predictor::init already wrote this p[i].
-      case CM:
-        if (update)
-          train(4 * p[2]);
-        else
-          cmPredict();
-        break;
-      case ICM:
-        if (update) {
-          updateHist();
-          icmUpdate();
-        } else {
-          hist();
-          icmPredict();
-        }
-        break;
-      case ISSE:
-        j = p[2];
-        if (update) {
-          updateHist();
-          isseUpdate();
-        } else {
-          hist();
-          issePredict();
-          clamp2k();
-        }
-        break;
-      case MATCH:
-        bufbits = p[2];
-        if (update)
-          matchUpdate();
-        else
-          matchPredict();
-        break;
-      case AVG:
-        j = p[1];
-        k = p[2];
-        wt = p[3];
-        if (!update) avgPredict();
-        break;
-      case MIX2:
-        j = p[2];
-        k = p[3];
-        rate = p[4];
-        mask = p[5];
-        if (update)
-          mix2Update();
-        else {
-          mixContext();
-          mix2Predict();
-        }
-        break;
-      case MIX:
-        j = p[2];
-        mul = p[3];
-        rate = p[4];
-        mask = p[5];
-        mix(update);
-        break;
-      case SSE:
-        j = p[2];
-        ssebits = bits + 5;
-        bits = ssebits;
-        if (update)
-          train(4 * p[4]);
-        else
-          ssePredict();
-        break;
-      default:
-        throw Rejection::program;
+    case CONS:
+      break; // Predictor::init already wrote this p[i].
+    case CM:
+      if (update)
+        train(4 * p[2]);
+      else
+        cmPredict();
+      break;
+    case ICM:
+      if (update) {
+        updateHist();
+        icmUpdate();
+      } else {
+        hist();
+        icmPredict();
+      }
+      break;
+    case ISSE:
+      j = p[2];
+      if (update) {
+        updateHist();
+        isseUpdate();
+      } else {
+        hist();
+        issePredict();
+        clamp2k();
+      }
+      break;
+    case MATCH:
+      bufbits = p[2];
+      if (update)
+        matchUpdate();
+      else
+        matchPredict();
+      break;
+    case AVG:
+      j = p[1];
+      k = p[2];
+      wt = p[3];
+      if (!update)
+        avgPredict();
+      break;
+    case MIX2:
+      j = p[2];
+      k = p[3];
+      rate = p[4];
+      mask = p[5];
+      if (update)
+        mix2Update();
+      else {
+        mixContext();
+        mix2Predict();
+      }
+      break;
+    case MIX:
+      j = p[2];
+      mul = p[3];
+      rate = p[4];
+      mask = p[5];
+      mix(update);
+      break;
+    case SSE:
+      j = p[2];
+      ssebits = bits + 5;
+      bits = ssebits;
+      if (update)
+        train(4 * p[4]);
+      else
+        ssePredict();
+      break;
+    default:
+      throw Rejection::program;
     }
   }
 
@@ -267,7 +292,8 @@ class ModelCompiler final : private Fragments {
       }
       bind(afterRows);
     }
-    if (early) knownTarget();
+    if (early)
+      knownTarget();
     for (i = 0; i < layout.count; ++i) {
       auto p = part(i);
       if (*p == ICM && (early & earlyIcm)) {
@@ -291,7 +317,8 @@ class ModelCompiler final : private Fragments {
           else
             knownIsse();
         } else {
-          if (!consecutive) predBounds();
+          if (!consecutive)
+            predBounds();
           isseChain();
         }
       } else
@@ -303,11 +330,13 @@ class ModelCompiler final : private Fragments {
     updateStart();
     for (i = 0; i < layout.count; ++i) {
       auto p = model.data() + layout.offsets[i];
-      if ((*p == ICM && (early & earlyIcm)) || (*p == ISSE && (early & earlyIsse))) continue;
+      if ((*p == ICM && (early & earlyIcm)) || (*p == ISSE && (early & earlyIsse)))
+        continue;
       if (*p == ISSE && (options.history & 2) && hasCssc()) {
         j = p[2];
         updateHist();
-        if (!i || model[layout.offsets[i - 1]] != ISSE) trainBounds();
+        if (!i || model[layout.offsets[i - 1]] != ISSE)
+          trainBounds();
         isseShort();
       } else
         component(p, true);
@@ -315,7 +344,11 @@ class ModelCompiler final : private Fragments {
   }
   void splitRange(bool decode) {
     if (decode) {
+      const auto valid = label();
       fastDecRange();
+      b(Cond::ls, valid);
+      rangeError();
+      bind(valid);
       if (options.branchDecode)
         decodeBranch();
       else
@@ -327,28 +360,72 @@ class ModelCompiler final : private Fragments {
   void byteBody(ModelBytes model, const ModelPlan& layout, bool decode) {
     const Word early = decode ? 0 : options.early;
     fastStart();
-    if (options.pair && hasCssc() && layout.count == 2 && model[layout.offsets[0]] == ICM &&
-        model[layout.offsets[1]] == ISSE && model[layout.offsets[1] + 2] == 0) {
+    if (options.pair && hasCssc() && pairShape(model)) {
+      // The history rows are stable for a nibble. Predictions and
+      // weights remain live in registers up to the training fragment.
+      // External code sees only a finished byte, or the failing bit.
       pairStart();
-      auto outer = label(), inner = label();
+#ifdef ZPAQ_A64_PAIR_LOOP
+      constexpr bool expand = false;
+#else
+      constexpr bool expand = true;
+#endif
+      const auto outer = label(), inner = label(), bad = label();
       bind(outer);
-      pairNibble();
-      i = 0;
-      rowbits = model[layout.offsets[0] + 1] + 2;
-      findPacked();
-      pairFirst();
-      i = 1;
-      rowbits = model[layout.offsets[1] + 1] + 2;
-      findPacked();
-      pairSecond();
-      bind(inner);
-      pairPred();
-      splitRange(decode);
-      pairTrain();
-      b(Cond::lo, inner);
-      pairNext();
-      b(Cond::lo, outer);
+      for (int bit = 0; bit < (expand ? 8 : 1); ++bit) {
+        if (!(bit & 3)) {
+          pairNibble();
+          i = 0;
+          rowbits = model[layout.offsets[0] + 1] + 2;
+          findPacked();
+          pairFirst();
+          i = 1;
+          rowbits = model[layout.offsets[1] + 1] + 2;
+          findPacked();
+          pairSecond();
+        }
+        if (!bit)
+          bind(inner);
+        pairPred();
+        if (!expand) {
+          pairRemember();
+          splitRange(decode);
+          pairTrain();
+          pairRepeat();
+          b(Cond::lo, inner);
+          pairNext();
+          b(Cond::lo, outer);
+        } else {
+          if (bit == 7)
+            pairRemember();
+          if (decode) {
+            // All eight bits check both range bounds. Share the
+            // corruption epilogue, which saves the current prediction.
+            fastDecRange();
+            b(Cond::hi, bad);
+            if (options.branchDecode)
+              decodeBranch();
+            else
+              decodeSelect();
+            pairTrain();
+            pairRead();
+          } else {
+            pairEncode();
+            pairTrain();
+            pairWrite();
+          }
+        }
+      }
+      if (options.program == PairProgram::order)
+        implicitOrderOne();
+      if (options.program == PairProgram::lz)
+        implicitLzPair();
       fastEnd();
+      bind(bad);
+      if (expand && decode) {
+        pairRemember();
+        rangeError();
+      }
       return;
     }
     auto again = label();
@@ -364,11 +441,13 @@ class ModelCompiler final : private Fragments {
     fastEnd();
   }
 
- public:
+public:
   explicit ModelCompiler(ModelOptions opts = {}) : options(opts) {}
   Words build(ModelBytes model, int& updateOffset) {
     const ModelPlan layout(model);
     check(bool(layout) && options.valid(), Rejection::program);
+    if (options.program != PairProgram::none)
+      check(pairShape(model) && hasCssc(), Rejection::program);
     const Word n = layout.count;
     reserve(n * 64 + 32, 10, 10);
     if (!options.fusion) {
@@ -410,8 +489,10 @@ class ModelCompiler final : private Fragments {
 
 inline Target modelTarget(ModelOptions options) noexcept {
   Target t{EntryKind::predictor};
-  t.options = Word(options.mix) | (Word(options.vectorTail) << 4) | (Word(options.immediate) << 5);
+  t.options =
+      Word(options.mix) | (Word(options.vectorTail) << 4) | (Word(options.immediate) << 5);
   t.options |= options.history << 6;
+  t.options |= Word(options.program) << 10;
   // A paired model or early training can already set the CPU feature
   // bit. Distinguish the separate request to use CSSC for MIX clamps.
   t.options |= Word(options.cssc) << 9;
@@ -421,8 +502,10 @@ inline Target modelTarget(ModelOptions options) noexcept {
   }
   t.fusion = options.fusion | (options.early << 2) |
              (Word((options.fusion & decodeByte) && options.branchDecode) << 4);
-  if (options.fusion == encodeByte) t.entry = EntryKind::encode;
-  if (options.fusion == decodeByte) t.entry = EntryKind::decode;
+  if (options.fusion == encodeByte)
+    t.entry = EntryKind::encode;
+  if (options.fusion == decodeByte)
+    t.entry = EntryKind::decode;
   if ((options.cssc || (options.early & earlyIsse) || (options.history & 2)) && hasCssc())
     t.isa |= 2;
   return t;
@@ -431,8 +514,10 @@ inline Image compileModel(ModelBytes model, ModelOptions options = {},
                           CacheReport* report = nullptr) noexcept {
   // Check before packing. Invalid option bits must not alias valid keys
   // and bypass the compiler's own check through an existing cache hit.
-  if (!options.valid()) {
-    if (report) *report = {Decline::build};
+  if (!options.valid() ||
+      (options.program != PairProgram::none && (!hasCssc() || !pairShape(model)))) {
+    if (report)
+      *report = {Decline::build};
     return {};
   }
   try {
@@ -445,4 +530,4 @@ inline Image compileModel(ModelBytes model, ModelOptions options = {},
   }
   return {};
 }
-}  // namespace libzpaq::a64
+} // namespace libzpaq::a64
