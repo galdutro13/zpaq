@@ -181,6 +181,23 @@ def verify(dest, series, main=False):
             "main matrix configuration",
         )
     require(len(cfg["records"]) == len(series) * len(cases), "missing telemetry")
+    guards = cfg.get("intermediate", {})
+    if cfg.get("isolation"):
+        require(cfg["isolation"] == "complete-cell-1", "unknown isolation")
+        require(set(guards) == set(cfg["records"]), "missing isolation probes")
+        expected = {f"{scope}-{kind}-{level}-{op}" for scope, kind, level, op in keys}
+        require(set(cfg["retries"]) == expected, "retry count")
+        for label, count in cfg["retries"].items():
+            require(type(count) is int and count >= 0, "retry count")
+            for attempt in range(count):
+                old = dest / "interrupted" / f"{label}-{attempt}.json"
+                require(old.is_file(), "missing interrupted attempt")
+                obj = json.loads(old.read_text())
+                require(
+                    obj["series"] == series
+                    and any(r["other"] for group in obj["samples"].values() for r in group),
+                    "retry without interference",
+                )
     for (scope, kind, level, op, threads, n, z), m in cases.items():
         ident = f"{scope}-{kind}-{level}"
         data = json.loads((dest / "cases" / (ident + ".json")).read_text())
@@ -198,7 +215,16 @@ def verify(dest, series, main=False):
         loops = cfg.get("operations_per_process", 16 if scope == "lib" and level == "0" else 1)
         for s, rows in m.items():
             probes = cfg["records"][f"{s}-{ident}-{op}"]
-            require(len(probes) == 2 and all(p["power"] == power for p in probes), "power")
+            interior = guards.get(f"{s}-{ident}-{op}", [])
+            all_probes = [probes[0], *interior, probes[-1]]
+            require(len(probes) == 2 and all(p["power"] == power for p in all_probes), "power")
+            require(not any(p["other"] for p in all_probes), "other measurement during series")
+            require(
+                all(
+                    x["time"] <= y["time"] for x, y in zip(all_probes, all_probes[1:], strict=False)
+                ),
+                "probe order",
+            )
             require(len(rows) == (cfg["repeat"] or (8 if scope == "cli" else 21)), "sample count")
             for left, r in rows:
                 require(

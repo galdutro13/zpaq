@@ -17,6 +17,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from isolation import measure_cell
+
 from build import BASE, ENV, digest
 
 HERE = Path(__file__).resolve().parent
@@ -275,127 +277,155 @@ def execute(args, w, dest):
     check(not log.exists(), ("use a new destination or different series", log))
     settings["records"] = processes
     log.write_text(json.dumps(settings, indent=1))
+    settings["isolation"] = "complete-cell-1"
+    settings["intermediate"] = {}
+    settings["retries"] = {}
     for series in args.series:
-        p = dest / (series + ".csv")
-        with p.open("x", newline="") as out:
-            wr = csv.writer(out)
-            wr.writerow(
+        with (dest / (series + ".csv")).open("x", newline="") as out:
+            csv.writer(out).writerow(
                 "series scope corpus level op threads input_bytes output_bytes pair slot role binary loops wall_ns cpu_ns rss_bytes proc_ns utc".split()
             )
-            for scope in args.scope:
-                exe = "zpaq" if scope == "cli" else "bench"
-                reps = args.repeat or (8 if scope == "cli" else 21)
-                for kind in args.kinds:
-                    data, files = make_data(
-                        kind, case_size(scope, kind, args.nbytes), base, args.seed
-                    )
-                    payload = Path("payload")
-                    payload.write_bytes(data)
-                    payload.chmod(0o644)
-                    os.utime(payload, (STAMP, STAMP))
-                    for level in args.levels:
-                        method = methods.get(level, level)
-                        _, golden, _ = observe(
-                            base / exe, scope, "c", method, args.threads, 1, data, None
-                        )
-                        Path("gold.zpaq").write_bytes(golden)
-                        ident = f"{scope}-{kind}-{level}"
-                        manifest = dest / "cases" / f"{ident}.json"
-                        desc = dict(
-                            name=ident,
-                            bytes=len(data),
-                            archive_bytes=len(golden),
-                            input_sha256=sha(data),
-                            archive_sha256=sha(golden),
-                            sources=files,
-                        )
-                        if methods:
-                            desc["explicit_method"] = method
-                        elif args.nbytes == 0 and ident in FROZEN["cases"]:
-                            check_case(desc)
-                        if manifest.exists():
-                            check(desc == json.loads(manifest.read_text()), "different golden data")
-                        else:
-                            manifest.write_text(json.dumps(desc, indent=1))
-                        for op in args.ops:
-                            # Main protocol only aggregates the very short unmodeled runs.
-                            # A separately named batch series also measures code reuse.
-                            loops = args.batch or (16 if scope == "lib" and level == 0 else 1)
-                            bench = f"{series}-{ident}-{op}"
-                            records = processes[bench] = [audit()]
-                            check(records[0]["power"] == start["power"], "power source changed")
-                            ratios = []
-                            for pair in range(reps + 1):
-                                times = {}
-                                # Fresh pair directory. Neither process can see an old archive or restored file.
-                                pairdir = Path("pair")
-                                pairdir.mkdir()
-                                os.link("payload", pairdir / "payload")
-                                os.link("gold.zpaq", pairdir / "gold.zpaq")
-                                os.chdir(pairdir)
-                                for slot, role in enumerate("BA" if pair % 2 == 0 else "AB"):
-                                    name = (
-                                        args.reference
-                                        if role == "A" or series == "control"
-                                        else args.candidate
-                                    )
-                                    obs, _, err = observe(
-                                        w / name / exe,
-                                        scope,
-                                        op,
-                                        method,
-                                        args.threads,
-                                        loops,
-                                        data,
-                                        golden,
-                                    )
-                                    check(b"@@" not in err, "instrumented binary in timing")
-                                    wr.writerow(
-                                        [
-                                            series,
-                                            scope,
-                                            kind,
-                                            level,
-                                            op,
-                                            args.threads,
-                                            len(data),
-                                            len(golden),
-                                            pair,
-                                            slot,
-                                            role,
-                                            name,
-                                            loops,
-                                            *obs,
-                                            utc(),
-                                        ]
-                                    )
-                                    times[role] = obs[0]
-                                check(
-                                    payload.read_bytes() == data
-                                    and Path("gold.zpaq").read_bytes() == golden,
-                                    "input modified",
+
+    for scope in args.scope:
+        exe = "zpaq" if scope == "cli" else "bench"
+        reps = args.repeat or (8 if scope == "cli" else 21)
+        for kind in args.kinds:
+            data, files = make_data(kind, case_size(scope, kind, args.nbytes), base, args.seed)
+            payload = Path("payload")
+            payload.write_bytes(data)
+            payload.chmod(0o644)
+            os.utime(payload, (STAMP, STAMP))
+            for level in args.levels:
+                method = methods.get(level, level)
+                _, golden, _ = observe(base / exe, scope, "c", method, args.threads, 1, data, None)
+                Path("gold.zpaq").write_bytes(golden)
+                ident = f"{scope}-{kind}-{level}"
+                manifest = dest / "cases" / f"{ident}.json"
+                desc = dict(
+                    name=ident,
+                    bytes=len(data),
+                    archive_bytes=len(golden),
+                    input_sha256=sha(data),
+                    archive_sha256=sha(golden),
+                    sources=files,
+                )
+                if methods:
+                    desc["explicit_method"] = method
+                elif args.nbytes == 0 and ident in FROZEN["cases"]:
+                    check_case(desc)
+                if manifest.exists():
+                    check(desc == json.loads(manifest.read_text()), "different golden data")
+                else:
+                    manifest.write_text(json.dumps(desc, indent=1))
+                for op in args.ops:
+                    # Main protocol only aggregates the very short unmodeled runs.
+                    # A separately named batch series also measures code reuse.
+                    loops = args.batch or (16 if scope == "lib" and level == 0 else 1)
+
+                    def collect(
+                        series,
+                        append,
+                        checkpoint,
+                        *,
+                        reps=reps,
+                        exe=exe,
+                        scope=scope,
+                        kind=kind,
+                        level=level,
+                        op=op,
+                        method=method,
+                        loops=loops,
+                        data=data,
+                        golden=golden,
+                        payload=payload,
+                    ):
+                        ratios = []
+                        last_probe = time.monotonic()
+                        for pair in range(reps + 1):
+                            times = {}
+                            # Fresh pair directory. Neither process can see an old archive or restored file.
+                            pairdir = Path("pair")
+                            pairdir.mkdir()
+                            os.link("payload", pairdir / "payload")
+                            os.link("gold.zpaq", pairdir / "gold.zpaq")
+                            os.chdir(pairdir)
+                            for slot, role in enumerate("BA" if pair % 2 == 0 else "AB"):
+                                name = (
+                                    args.reference
+                                    if role == "A" or series == "control"
+                                    else args.candidate
                                 )
-                                os.chdir("..")
-                                shutil.rmtree(pairdir)
-                                if pair:
-                                    ratios.append(times["A"] / times["B"])
-                            out.flush()
-                            records.append(audit())
-                            check(records[1]["power"] == start["power"], "power source changed")
-                            print(
-                                utc(),
-                                bench,
-                                round(statistics.median(ratios), 3),
-                                "x",
-                                sum(x >= 5 for x in ratios),
-                                "/",
-                                reps,
-                                flush=True,
+                                obs, _, err = observe(
+                                    w / name / exe,
+                                    scope,
+                                    op,
+                                    method,
+                                    args.threads,
+                                    loops,
+                                    data,
+                                    golden,
+                                )
+                                check(b"@@" not in err, "instrumented binary in timing")
+                                append(
+                                    [
+                                        series,
+                                        scope,
+                                        kind,
+                                        level,
+                                        op,
+                                        args.threads,
+                                        len(data),
+                                        len(golden),
+                                        pair,
+                                        slot,
+                                        role,
+                                        name,
+                                        loops,
+                                        *obs,
+                                        utc(),
+                                    ]
+                                )
+                                times[role] = obs[0]
+                            check(
+                                payload.read_bytes() == data
+                                and Path("gold.zpaq").read_bytes() == golden,
+                                "input modified",
                             )
-                            # Closed scenarios are visible even on interrupted runs.
-                            log.with_suffix(".tmp").write_text(json.dumps(settings, indent=1))
-                            os.replace(log.with_suffix(".tmp"), log)
-                        Path("gold.zpaq").unlink()
+                            os.chdir("..")
+                            shutil.rmtree(pairdir)
+                            if pair:
+                                ratios.append(times["A"] / times["B"])
+
+                            if pair < reps and time.monotonic() - last_probe >= 0.20:
+                                checkpoint()
+                                last_probe = time.monotonic()
+                        return ratios
+
+                    label = f"{ident}-{op}"
+                    values, probes, ratios, retries = measure_cell(
+                        dest, label, args.series, start["power"], audit, collect
+                    )
+                    settings["retries"][label] = retries
+                    for series in args.series:
+                        bench = f"{series}-{label}"
+                        with (dest / (series + ".csv")).open("a", newline="") as out:
+                            csv.writer(out).writerows(values[series])
+                        records = probes[series]
+                        processes[bench] = [records[0], records[-1]]
+                        settings["intermediate"][bench] = records[1:-1]
+                        print(
+                            utc(),
+                            bench,
+                            round(statistics.median(ratios[series]), 3),
+                            "x",
+                            sum(x >= 5 for x in ratios[series]),
+                            "/",
+                            reps,
+                            flush=True,
+                        )
+                    log.with_suffix(".tmp").write_text(json.dumps(settings, indent=1))
+                    os.replace(log.with_suffix(".tmp"), log)
+                Path("gold.zpaq").unlink()
     settings["end"] = audit()
     check(settings["end"]["power"] == start["power"], "power source changed")
     for p, signature in settings["scripts"].items():

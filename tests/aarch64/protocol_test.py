@@ -108,6 +108,39 @@ class Protocol(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "environment"):
                 verify(Path(tmp), ["control"])
 
+    def test_interrupted_series(self):
+        import json
+        from unittest.mock import patch
+
+        from isolation import measure_cell
+
+        names = ["control", "s1", "s2"]
+        calls = []
+
+        def record(name, append, check):
+            calls.append(name)
+            append([name, len(calls)])
+            check()
+
+        def probe():
+            busy = len(calls) == 2 and not seen
+            if busy:
+                seen.append(True)
+            return dict(power="ac", other=["bench"] if busy else [])
+
+        seen = []
+        with tempfile.TemporaryDirectory() as tmp, patch("isolation.time.sleep"):
+            folder = Path(tmp)
+            rows, _, _, retries = measure_cell(folder, "sample", names, "ac", probe, record)
+            self.assertEqual(retries, 1)
+            self.assertEqual(calls, ["control", "s1", *names])
+            self.assertEqual(rows["control"], [["control", 3]])
+            old = json.loads((folder / "interrupted/sample-0.json").read_text())
+            self.assertEqual(old["rows"]["control"], [["control", 1]])
+            self.assertEqual(old["rows"]["s1"], [["s1", 2]])
+            with self.assertRaisesRegex(RuntimeError, "power source changed"):
+                measure_cell(folder, "power", names, "battery", probe, record)
+
     def test_series(self):
         head = (
             "series scope corpus level op threads input_bytes output_bytes pair slot role "

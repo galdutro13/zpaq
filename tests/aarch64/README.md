@@ -62,7 +62,17 @@ with the source ready in memory. The process starts afresh for each sample.
 Only level 0 in the library averages 16 calls with new state. Output bytes,
 metadata and exit status are checked outside the timed operation.
 
-Each cell has a control and two comparison series. Each series begins with a
+Each cell runs its control and two comparisons together, in order. A
+separate probe before and after every series records the power source,
+load and competing compiler or benchmark process names. Long series also
+sample between pairs, at most once per 200 ms. These probes are outside
+the measurement clock. A competing process discards the entire attempt
+for that cell, including its control. The program keeps the raw attempt
+under `interrupted/` and tries the cell again for up to five minutes.
+Power changes and output mismatches end the campaign. The detector is
+sampled and cannot exclude all interference between probes.
+
+Each series begins with a
 discarded BA pair (pair 0, still logged), then alternates AB and BA over eight
 CLI or 21 library pairs. The CSV columns A and B denote left and right roles
 within each contrast. The binary column identifies the actual variant. Wall
