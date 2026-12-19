@@ -10,6 +10,17 @@
 
 namespace libzpaq::a64::lz {
 
+// For lookahead one, even a distance of one byte and no leading
+// literal can score at most floor((8*length-12)*5/8) when positive.
+// A nonpositive candidate cannot displace the initial score of zero.
+// Length is capped at 49152, so these expressions fit in 32 bits.
+inline constexpr int lookaheadScore(unsigned length) {
+  return 5 * int(length) - 8;
+}
+inline constexpr unsigned lastTie(int score) {
+  return unsigned(score + 8) / 5;
+}
+
 // Keep the original search window even when the entire inverse fits.
 // A lookahead crossing a window boundary is skipped by the partial ISA.
 class RankMap {
@@ -60,6 +71,17 @@ class RankMap {
     // Catch the bitmap up as soon as queries become dense again.
     const bool sparse = i >= previous + 512;
     previous = i;
+#ifndef ZPAQ_A64_NO_RANK_PREFETCH
+    // The inverse is complete, even when the live bitmap lags.
+    // Only hint valid slots. A literal or match still consumes exactly
+    // the same ranks in the same order as without these hints.
+    constexpr unsigned ahead = 16;
+    if (!sparse && n > 524288 && n - i > ahead) {
+      const unsigned lead = ranks[i + ahead];
+      __builtin_prefetch(sa + lead, 0, 3);
+      __builtin_prefetch(live + lead / 32, 1, 3);
+    }
+#endif
     if (!sparse) activate(i);
     for (unsigned h = 0; h <= lookahead; ++h) {
       if (n - i <= h || ((i + h) ^ i) > mask) continue;

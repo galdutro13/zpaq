@@ -489,3 +489,31 @@ code. Define ZPAQ_A64_NO_SINK to disable the shortcut. Define
 ZPAQ_A64_NO_BWT_SINK or ZPAQ_A64_NO_LZ_SINK to isolate either route.
 The a64-sink observer compares full VM state and tests callbacks,
 partial reads, discarded output, mutated programs and checksums.
+
+### Stopping a suffix search at a tie
+
+The complete internal suffix index uses two monotone scans from the
+current suffix. For lookahead one and a positive score, the best
+possible distance and literal count yield
+`floor((8 * length - 12) * 5 / 8) = 5 * length - 8`.
+Only a strict improvement may replace an earlier candidate. To beat
+the current score, the next common prefix has to include byte
+`(score + 8) / 5`, with integer division. A mismatch there bounds
+every later candidate in that direction. The code checks the end of
+the input first. After computing a length it also checks the upper
+bound before advancing the scan. External indices and longer
+lookahead settings use the original search. Define
+`ZPAQ_A64_NO_CUTOFF` to measure the difference in isolation.
+
+The `suffix` observer checks the bound and its inverse, including
+positive ties and lengths through the match limit. Run
+`a64-suffix full` to include the larger neighborhoods. The extended
+`lz.py` test compares match decisions and encoded bytes with the
+reference, including offsets, literals, distances and lookahead.
+
+Dense queries above 512 KiB also hint the index 16 positions ahead.
+Only a complete internal permutation is eligible. Neither the live
+bitmap nor the result depends on which hints the CPU honors.
+Define `ZPAQ_A64_NO_RANK_PREFETCH` to time this independently of the
+score check. The rank test covers both sides of the block threshold,
+the final 67 queries, different bucket lengths and gaps in activation.

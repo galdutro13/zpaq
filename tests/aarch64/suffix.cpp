@@ -79,9 +79,11 @@ static void check(const Bytes& x, int arg0, int mode, int ahead, int bucket) {
 static void scanOrders() {
   std::mt19937 rng(423);
   unsigned calls = 0;
-  for (unsigned n : {63u, 64u, 65u, 129u, 8195u, 131072u, 131073u, 262145u, 1044481u}) {
+  for (unsigned n : {63u, 64u, 65u, 129u, 8195u, 131072u, 131073u, 262145u, 524287u, 524288u,
+                     524289u, 1044481u}) {
     Order sa(n), inverse(n), scratch(131072);
-    for (unsigned j = 0; j < n; ++j) sa[j] = j;
+    for (unsigned j = 0; j < n; ++j)
+      sa[j] = j;
     std::shuffle(sa.begin(), sa.end(), rng);
     for (unsigned j = 0; j < n; ++j) inverse[sa[j]] = j;
     a64::lz::RankMap index;
@@ -117,12 +119,50 @@ static void scanOrders() {
                                     513, 1, 4096, 1,  49152, 49152, 1};
       const unsigned stride = (n < 1024 || i % 131072 >= 131070) ? 1 : spans[step % 15];
       const unsigned boundary = (i / 131072 + 1) * 131072;
-      i = std::min({n - 1, i + stride, i + 1 < boundary ? boundary - 1 : boundary});
+      // Include both sides of the prefetch cutoff and the last word.
+      if (n - i <= 67)
+        ++i;
+      else
+        i = std::min({n - 67, i + stride, i + 1 < boundary ? boundary - 1 : boundary});
     }
   }
   std::printf("rank scans with gaps and cutoffs=%u OK\n", calls);
 }
+static void checkScores() {
+  std::uint64_t comparisons = 0, thresholds = 0, ties = 0;
+  for (int h : {0, 1}) {
+    int last = 0;
+    for (int len = h; len <= 3 * (1 << 14); ++len) {
+      const int bound = std::max(0, h ? a64::lz::lookaheadScore(len) : 8 * len - 12);
+      int best = 0;
+      for (int leading = 0; leading <= h; ++leading)
+        for (int width = 1; width <= 22; ++width)
+          for (int empty = 0; empty <= 1; ++empty) {
+            int score = (len - leading) * 8 - width - 4 * (empty && leading) - 11;
+            for (int i = 0; i < h; ++i)
+              score = score * 5 / 8;
+            best = std::max(best, score);
+            require(score <= bound, "upper score bound");
+            ++comparisons;
+          }
+      require(bound == best && best >= last, "monotone tight upper bound");
+      last = best;
+      if (bound)
+        ++ties;
+      for (int history = std::max(0, bound - 20); history <= bound + 20; ++history) {
+        const int cutoff = h ? int(a64::lz::lastTie(history)) : (history + 12) / 8;
+        require((bound <= history) == (len <= cutoff), "tie boundary");
+        ++thresholds;
+      }
+    }
+  }
+  std::printf("%llu candidate scores, %llu threshold checks, %llu positive tie boundaries OK\n",
+              (unsigned long long)comparisons, (unsigned long long)thresholds,
+              (unsigned long long)ties);
+}
+
 int main(int argc, char**) try {
+  checkScores();
   scanOrders();
   std::mt19937 rng(932);
   unsigned k = 0;

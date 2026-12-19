@@ -370,12 +370,26 @@ void LZBuffer::fillLz() {
     if constexpr (UseSuffixArray) {
       const auto consider=[&](unsigned p, unsigned h) {
         assert(p<n);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX) && !defined(ZPAQ_A64_NO_CUTOFF)
+        // Only the internal rank map guarantees the order and h<=1.
+        // A match that beats bscore must include the byte at limit.
+        // Since p<i, proving i+limit is in bounds also proves p+limit is.
+        if (ranks && h) {
+          const unsigned limit=a64::lz::lastTie(bscore);
+          if (limit>=n-i || (limit>h && in[p+limit]!=in[i+limit])) return true;
+        }
+#endif
         const unsigned l=matchAt(p,h);
         unsigned l1;  // leading literals
         for (l1=h; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
         int score=int(l-l1)*8-std::bit_width(i-p)-4*(lit==0 && l1>0)-11;
         for (unsigned a=0; a<h; ++a) score=score*5/8;
         if (score>bscore) blen=l, bp=p, blit=l1, bscore=score;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX) && !defined(ZPAQ_A64_NO_CUTOFF)
+        // For fixed h the matching prefix cannot grow farther along
+        // this direction. Keep the earlier match when scores tie.
+        if (ranks && h && bscore>=a64::lz::lookaheadScore(l)) return true;
+#endif
         return l<blen || l<minMatch || l>255;
       };
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
