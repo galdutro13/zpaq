@@ -9,7 +9,15 @@ import statistics
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import ENV, FROZEN, check_builds, check_case, make_data, sha
+from campaign import (
+    ENV,
+    FROZEN,
+    check_builds,
+    check_case,
+    make_data,
+    matches_power,
+    sha,
+)
 
 med = statistics.median
 
@@ -126,7 +134,9 @@ def verify(dest, series, main=False):
             k: sha(make_data(k, cfg["bytes_override"], None, cfg["seed"])[0]) for k in cfg["kinds"]
         }
     power = cfg["start"]["power"]
-    require("AC Power" in power and cfg["end"]["power"] == power, "power changed")
+    source = cfg.get("required_power", "ac")
+    require(matches_power(power, source) and cfg["end"]["power"] == power, "power changed")
+    require(not main or source == "ac", "release matrix requires AC power")
     a, b = cfg["reference"], cfg["candidate"]
     infos = {
         x: json.loads((dest / (x + ".json")).read_text())

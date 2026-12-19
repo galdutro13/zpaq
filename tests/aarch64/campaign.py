@@ -46,6 +46,13 @@ def power():
     return runtext(["pmset", "-g", "batt"]).splitlines()[0]
 
 
+POWER_SOURCES = {"ac": "AC Power", "battery": "Battery Power"}
+
+
+def matches_power(probe, source):
+    return source in POWER_SOURCES and probe == f"Now drawing from '{POWER_SOURCES[source]}'"
+
+
 def audit():
     names = {"zpaq", "operations-bench", "index-bench", "clang", "clang++", "cc1", "bench"}
     observed = []
@@ -214,6 +221,12 @@ def execute(args, w, dest):
     start = audit()
     settings = dict(
         start=start,
+        required_power=args.power,
+        power_profile=[
+            row.strip()
+            for row in runtext(["pmset", "-g", "custom"]).splitlines()
+            if "powermode" in row or row.endswith("Power:")
+        ],
         system=platform.platform(),
         python=platform.python_version(),
         scripts={
@@ -256,7 +269,7 @@ def execute(args, w, dest):
         methods = dict(zip(args.levels, args.methods, strict=True))
         settings["methods"] = methods
     print(json.dumps(settings), flush=True)
-    check("AC Power" in start["power"], "AC power required for this experiment")
+    check(matches_power(start["power"], args.power), ("unexpected power source", args.power))
     processes = {}
     log = dest / ("run-" + "-".join(args.series) + ".json")
     check(not log.exists(), ("use a new destination or different series", log))
@@ -415,6 +428,12 @@ def main():
     p.add_argument("--nbytes", type=int, default=0)
     p.add_argument("--seed", type=int, default=715, help="separate generated-data experiments only")
     p.add_argument("--batch", type=int, default=0)
+    p.add_argument(
+        "--power",
+        choices=POWER_SOURCES,
+        default="ac",
+        help="declare one power source before starting the complete series",
+    )
     args = p.parse_args()
     if args.seed != 715 and (not args.nbytes or "source" in args.kinds):
         p.error("other seeds require --nbytes and generated corpora")

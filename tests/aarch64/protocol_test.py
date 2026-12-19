@@ -8,7 +8,14 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import FROZEN, check_builds, check_case, compare_bytes, make_data
+from campaign import (
+    FROZEN,
+    check_builds,
+    check_case,
+    compare_bytes,
+    make_data,
+    matches_power,
+)
 from summarize import read
 
 from build import BASE, ENV
@@ -64,6 +71,16 @@ class Protocol(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "unmatched build"):
             check_builds(dict(A=a, B=b), args)
 
+    def test_declared_source(self):
+        for source, probe in [
+            ("ac", "Now drawing from 'AC Power'"),
+            ("battery", "Now drawing from 'Battery Power'"),
+        ]:
+            self.assertTrue(matches_power(probe, source))
+            self.assertFalse(matches_power(probe + " other", source))
+            self.assertFalse(matches_power(probe, "unknown"))
+            self.assertFalse(matches_power(probe, "battery" if source == "ac" else "ac"))
+
     def test_power_and_coverage(self):
         import json
 
@@ -75,12 +92,17 @@ class Protocol(unittest.TestCase):
                 series=["control"],
                 env=ENV,
                 seed=715,
-                start=dict(power="AC Power"),
+                start=dict(power="Now drawing from 'AC Power'"),
                 end=dict(power="battery"),
             )
             log.write_text(json.dumps(cfg))
             with self.assertRaisesRegex(ValueError, "power"):
                 verify(Path(tmp), ["control"])
+            cfg["required_power"] = "battery"
+            cfg["start"] = cfg["end"] = dict(power="Now drawing from 'Battery Power'")
+            log.write_text(json.dumps(cfg))
+            with self.assertRaisesRegex(ValueError, "requires AC power"):
+                verify(Path(tmp), ["control"], main=True)
             cfg["env"] = dict(ENV, TZ="changed")
             log.write_text(json.dumps(cfg))
             with self.assertRaisesRegex(ValueError, "environment"):

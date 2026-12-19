@@ -3,7 +3,11 @@
 Use a native arm64 process on macOS with Apple Clang, Git history containing
 `291bc0c6ca21e20724a1f00fb15e98d14c4bee7a` and `9ab539f`, and Python 3.12+
 with its standard library. Run from the repository root. Keep the machine
-on AC power. Keep other compilers and measurement runs idle during timing.
+on AC power for the release matrix. Keep compilers and other measurements
+idle during timing. Separate diagnostic runs can declare a fixed source with
+`--power battery`. They must restart the complete comparison, including the
+control. The audit rejects mixed power sources and excludes these diagnostic
+runs from `--main`.
 
 ## Correctness
 
