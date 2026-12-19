@@ -1266,7 +1266,7 @@ public:
   int buffered() {return wpos-rpos;}  // how far read ahead?
 private:
   friend class Decompresser;
-  bool copyUnmodeled(ZPAQL& output, int n, bool program);
+  bool copyUnmodeled(ZPAQL& output, int n, bool program, bool discountLiterals=false);
   bool forwardStored(ZPAQL& output);
   friend void decompress(Reader*, Writer*);
   static bool forwardBlock(Reader*, Writer*);

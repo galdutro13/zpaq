@@ -7,6 +7,10 @@
 #include "aarch64/options.hpp"
 #endif
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_REPEAT)
+#include "aarch64/ring.hpp"
+#endif
+
 namespace libzpaq {
 
 /////////////////////////// ZPAQL //////////////////////////
@@ -285,7 +289,31 @@ int ZPAQL::interpret() {
       case 57: commit(); outc(a&255); reload(); break; // OUT
       case 59: a = (a+m(b)+512)*773; break; // HASH
       case 60: h(d) = (h(d)+a+512)*773; break; // HASHD
-      case 63: pc+=((header[pc]+128)&255)-127; break; // JMP N
+      case 63:  // JMP N
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_REPEAT)
+        if constexpr (mode==RunMode::untilHalt) {
+          // A=D A>0 JF 8 D-- A=*C *B=A C++ B++ OUT JMP -13.
+          // Leave the byte that could call Writer or SHA1 to the next OUT.
+          // Check the exact loop again after a callback. Work may start
+          // anywhere in the program, including an operand or the JMP.
+          static constexpr U8 loop[]={67,239,0,47,8,26,69,96,17,9,57,63,243};
+          if (header[pc]==243 && d>=8 && pc>=12 && pc-12>=hbegin &&
+              pc<hend && hend<=header.isize() &&
+              bufptr>=0 && bufptr<outbuf.isize()-1 && m.size() &&
+              std::memcmp(&header[pc-12],loop,sizeof(loop))==0) {
+            const size_t count=std::min<size_t>(d,outbuf.isize()-1-bufptr);
+            a64::repeatRing(m,&outbuf[bufptr],count,b,c);
+            bufptr+=int(count);
+            a=U8(outbuf[bufptr-1]);
+            b+=U32(count);
+            c+=U32(count);
+            d-=U32(count);
+            f=1;
+          }
+        }
+#endif
+        pc+=((header[pc]+128)&255)-127;
+        break;
       case 64: break; // A=A
       case 65: a = b; break; // A=B
       case 66: a = c; // A=C

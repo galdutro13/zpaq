@@ -11,7 +11,7 @@ inline long long elapsed(Clock::time_point t) {
 }
 struct Counts {
   using Counter = std::atomic<unsigned long long>;
-  Counter one{0}, literals{0};
+  Counter one{0}, literals{0}, offsets{0};
   Counter coupled{0};
   Counter stream{0};
   Counter h{0}, p{0}, bits{0}, batched{0}, fallback{0}, fused{0};
@@ -21,6 +21,7 @@ struct Counts {
   ~Counts() {
     std::fprintf(stderr,"@@stream %llu\n",stream.load());
     std::fprintf(stderr,"@@coupled %llu\n",coupled.load());
+    std::fprintf(stderr,"@@offsets %llu\n",offsets.load());
     std::fprintf(stderr,"@@literals %llu\n",literals.load());
     std::fprintf(stderr,"@@one %llu\n",one.load());
     std::fprintf(stderr, "@@bulk %llu %llu %llu %llu %llu\n", pEntries.load(), readDirect.load(),

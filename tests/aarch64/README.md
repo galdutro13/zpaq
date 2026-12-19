@@ -392,20 +392,54 @@ commits the predictions at the last bit. This depends on having
 independent component tables and no externally visible calls inside a
 fused byte.
 
-### Literal runs before PCOMP code publication
+### Literal runs and offsets before PCOMP code publication
 
 In the adaptive combined build a program can spend its first bytes in
 the interpreter. For the exact 302-byte lazy2 signature the decoder can
 transfer consecutive literals in C++ while counting down this interval.
 It checks the literal state, the length, the residual bits and all three
 buffer limits. It stops before a flush or a refill, at the ring boundary
-or at the exact byte due for code publication. It never handles a match,
-a header, EOF, a refused JIT or an already bound program. The special
+or at the exact byte due for code publication. This shortcut excludes
+matches, headers, EOF, a refused JIT and already bound programs. The special
 case leaves the interpreter's post-HALT state, including R, B, F and PC.
 P_literals counts these bytes separately in diagnostic builds. Define
 ZPAQ_A64_NO_LITERALS to measure the previous behavior.
 
-Run a64-deferred to compare each run with repeated execute() calls.
+When R1 is 2, a second shortcut handles one offset symbol, also with
+the full signature check. It saves pending bits in C and their count
+in D. If it can copy the match before the next output flush, it also
+commits R6 and R7 before discarding the offset bits. A length of zero
+still consumes the offset. If any byte might invoke a writer, the whole
+symbol goes through the VM. See the separate P_offsets counter. Define
+ZPAQ_A64_NO_OFFSET to disable this shortcut.
+
+During extraction a client may call decompress(n) more than once on
+the same frame. The CLI uses slices of 16 KiB. With no cache and an
+exact lazy2 program, the first request of 4096 symbols or more can
+price up to four slices, bounded by the current frame length. Further
+slices of a previously deferred short frame do not count as independent
+observations of reuse. The delay still counts actual input symbols.
+The estimate never authorizes an access or changes the number requested.
+Define ZPAQ_A64_NO_PARTIAL_HINT to disable this rule.
+
+A valid lazy2 stream may begin with a long run of literal bytes. When
+the process has no JIT cache, an unbounded request for a whole unmodeled
+segment may supply four already buffered bytes. The two literal tag
+bits and 12 continuation flags can suggest a run of at least 4096.
+That changes only the initial budget. Count 2048 symbols outside literal
+batches towards compilation. Even if the prefix is misleading, all
+reads, writes, offsets and calls on the writer follow their usual rules.
+Define ZPAQ_A64_NO_COLD_LITERALS to disable the opening test.
+
+The native interpreter can also recognize a 13-byte copy loop at its
+back edge. Only complete iterations preceding the next observable OUT
+can be grouped. Recheck the bytes on every visit, including after a
+writer callback. A single-step execution always visits each opcode.
+ZPAQ_A64_NO_REPEAT disables both uses of the forward ring copy.
+
+Run a64-repeat to test wrap, overlap, partial writes, exceptions and
+code changes during callbacks. Run a64-deferred to compare transfers
+and every offset transition with repeated execute() calls.
 The a64-lazy writer tests also force deferred PCOMP and check throw
 positions, reader and output cursors, decoder state and digest.
 

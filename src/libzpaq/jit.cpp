@@ -1766,11 +1766,17 @@ void ZPAQL::scheduleVm(size_t symbols, bool shared, [[maybe_unused]] size_t sugg
   if (post && a64::vmPasses==-2 && a64::LazyCompiler::matches(code)) {
     // The exact template skips general graph and SSA construction.
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
-    // The native library makes deferred interpretation cheaper.
-    costs.direct.saving=32;
-    costs.optimized={2000,33};
+    // The native loop, offsets and literal transfers reduce the cost
+    // of deferring this PCOMP in the combined build.
+    costs.direct.saving=15;
+    costs.optimized={2000,16};
 #else
     costs.optimized={2000,80};
+#endif
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_REPEAT)
+    // Long matches already have a fast path during deferred execution.
+    if (opt==a64::Presence::cold && direct==a64::Presence::cold)
+      suggested=std::min<size_t>(suggested,size_t(left)*12);
 #endif
     left=lazyWork(left,suggested);
   }

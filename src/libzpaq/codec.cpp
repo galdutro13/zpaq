@@ -438,7 +438,7 @@ bool Decoder::forwardStored(ZPAQL& output) {
 
 // Consume only the buffered part of this frame. The scalar path handles
 // frame headers, refills, and the exact EOF protocol.
-bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
+bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program, [[maybe_unused]] bool discountLiterals) {
   assert(!pr.isModeled());
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
   if (n<0 && !program && forwardStored(output)) return false;
@@ -472,8 +472,20 @@ bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
 #endif
 #if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && \
     !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS)
+#if !defined(ZPAQ_A64_NO_REPEAT) && !defined(ZPAQ_A64_NO_OFFSET)
+        if (output.r.size()>=2 && output.r[1]==2 &&
+            DeferredLiterals::offset(output,U8(buf[rpos]))) {
+          --curr;
+          ++rpos;
+#ifdef ZPAQ_A64_TRACE
+          ++a64::trace::counts.p;
+          ++a64::trace::counts.offsets;
+#endif
+          continue;
+        }
+#endif
         if (const int used=DeferredLiterals::take(output,
-              reinterpret_cast<const U8*>(&buf[rpos]),count-i)) {
+              reinterpret_cast<const U8*>(&buf[rpos]),count-i,discountLiterals)) {
           curr-=used;
           rpos+=used;
           i+=used-1;
@@ -725,6 +737,7 @@ bool Decompresser::decompress(int n) {
     dec.pr.offer(a64::decodeByte,dec.estimateSymbols(n,first),true);
 #endif
 
+  bool discountLiterals=false;
   // Decompress and load PCOMP into postprocessor
   // The two ready states are 1 (pass through) and 5 (PCOMP loaded).
   while ((pp.getState()&3)!=1)
@@ -732,17 +745,44 @@ bool Decompresser::decompress(int n) {
 
 #if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
   if (pp.getState()!=PASS_THROUGH && (n<0 || n>=128)) {
-    const size_t left=dec.pr.isModeled() ? dec.estimateSymbols(n,false)
+    size_t left=dec.pr.isModeled() ? dec.estimateSymbols(n,false)
         : n<0 ? dec.curr : std::min(dec.curr,U32(n));
-    // Discount an optional output-size hint for a partial request.
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_BATCH) && \
+    !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS) && \
+    !defined(ZPAQ_A64_NO_REPEAT) && !defined(ZPAQ_A64_NO_PARTIAL_HINT)
+    if (n>0 && !dec.pr.isModeled()) {
+      // This changes only the cost estimate. The decoder still consumes
+      // at most n symbols, even for a much larger advertised frame.
+      left=DeferredLiterals::partialWork(pp.z,dec.curr,U32(n),first);
+#ifdef ZPAQ_A64_TRACE
+      if (left!=std::min(dec.curr,U32(n)))
+        std::fprintf(stderr,"@@partial %zu %u %d\n",left,dec.curr,n);
+#endif
+    }
+#endif
+    // Discount an optional output-size hint for the projected span.
     // Both multiplicands fit 32 bits and curr is positive in this branch.
-    if (suggested && n>=0 && U32(n)<dec.curr)
-      suggested=suggested*U32(n)/dec.curr;
-    dec.offerPost(pp.z,left,suggested);
+    if (suggested && left<dec.curr)
+      suggested=suggested*left/dec.curr;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_BATCH) && \
+    !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS) && \
+    !defined(ZPAQ_A64_NO_REPEAT) && !defined(ZPAQ_A64_NO_COLD_LITERALS)
+    if (first && n<0 && !dec.pr.isModeled() && left>=4096 && dec.wpos>=dec.rpos+4 &&
+        DeferredLiterals::opening(pp.z,reinterpret_cast<const U8*>(&dec.buf[dec.rpos]),dec.wpos-dec.rpos)) {
+      // Discount only completed literal batches. Charge other symbols,
+      // including offsets and output flushes, to the remaining budget.
+      discountLiterals=true;
+      DeferredLiterals::start(pp.z);
+#ifdef ZPAQ_A64_TRACE
+      std::fprintf(stderr,"@@openlit %zu 2048\n",left);
+#endif
+    }
+#endif
+    if (!discountLiterals) dec.offerPost(pp.z,left,suggested);
   }
 #endif
   if (!dec.pr.isModeled()) {
-    if (dec.copyUnmodeled(pp.z, n, pp.getState()!=PASS_THROUGH)) return true;
+    if (dec.copyUnmodeled(pp.z, n, pp.getState()!=PASS_THROUGH,discountLiterals)) return true;
     state=SEGEND;
     return false;
   }
