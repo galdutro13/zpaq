@@ -28,6 +28,13 @@ $(BUILD)/a64-%: tests/aarch64/%.cpp tests/aarch64/observe.hpp tests/aarch64/targ
 
 -include $(A64_CHECKS:=.d)
 
-check-a64-observers: $(A64_CHECKS)
+# Generated assembly text is assembled only in this offline consistency test.
+.PHONY: check-a64-assembler
+check-a64-assembler: $(BUILD)/a64-assembler
+	$(PYTHON) tests/aarch64/assemble.py $<
+
+-include $(BUILD)/a64-assembler.d
+
+check-a64-observers: $(A64_CHECKS) check-a64-assembler
 	@set -e; for program in $(A64_CHECKS); do "$$program"; done
 	$(PYTHON) tests/aarch64/protocol_test.py

@@ -1,0 +1,556 @@
+// Ordinary arm64 ABI leaf functions. No access to SP or x18.
+// x0 comp, x1 p, x2 h, w3 c8 or y, w4 hmap4, x5 squasht+2048,
+// x6 stretcht or st.ns, x7 dt2k or dt. w8/w9 persistent.
+// x10..x17 and v0..v7 are scratch. Every @field is a checked immediate.
+:predictStart
+and w9, w4, #15
+lsr w10, w3, #4
+cmp w3, #1
+ccmp w10, #1, #4, ne
+// runtime inserts b.ne after this, to skip the row searches on 6 of 8 bits
+:predictEnd
+ldr w10, [x1, #@i]
+ldrh w0, [x5, w10, sxtw #1]
+ret
+:updateStart
+and w9, w4, #15
+neg w8, w3
+add w8, w8, w3, lsl #15
+add x6, x6, w3, uxtw
+:updateEnd
+ret
+:findRow
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@ht]
+add w10, w10, w3, lsl #4
+ubfx w12, w10, #0, #@rowbits
+lsr w13, w10, #@shift
+lsl w12, w12, #4
+and w13, w13, #255
+ldrb w14, [x11, w12, uxtw]
+cmp w14, w13
+b.eq 4f
+eor w15, w12, #16
+ldrb w14, [x11, w15, uxtw]
+cmp w14, w13
+b.eq 1f
+eor w16, w12, #32
+ldrb w14, [x11, w16, uxtw]
+cmp w14, w13
+b.eq 2f
+add x10, x11, #1
+ldrb w14, [x10, w15, uxtw]
+ldrb w17, [x10, w16, uxtw]
+cmp w14, w17
+csel w15, w15, w16, lo
+csel w14, w14, w17, lo
+ldrb w17, [x10, w12, uxtw]
+cmp w17, w14
+csel w12, w12, w15, ls
+add x11, x11, w12, uxtw
+stp x13, xzr, [x11]
+b 4f
+1:
+mov w12, w15
+b 4f
+2:
+mov w12, w16
+4:
+str x12, [x0, #@c]
+
+:hist
+ldr x10, [x0, #@ht]
+ldr x11, [x0, #@c]
+ldr x12, [x0, #@cm]
+add x11, x11, x9
+ldrb w13, [x10, x11]
+str x13, [x0, #@cxt]
+:icmPredict
+ldr w10, [x12, w13, uxtw #2]
+lsr w10, w10, #8
+ldrsh w10, [x6, w10, uxtw #1]
+str w10, [x1, #@i]
+:issePredict
+add x12, x12, w13, uxtw #3
+ldr w14, [x1, #@j]
+ldp w10, w11, [x12]
+lsl w11, w11, #6
+madd w10, w10, w14, w11
+asr w10, w10, #16
+:clamp2k
+mov w11, #-2048
+mov w12, #2047
+cmp w10, w11
+csel w10, w10, w11, ge
+cmp w10, w12
+csel w10, w10, w12, le
+str w10, [x1, #@i]
+:updateHist
+ldr x10, [x0, #@ht]
+ldr x11, [x0, #@c]
+ldr x12, [x0, #@cm]
+ldr x13, [x0, #@cxt]
+add x11, x11, x9
+lsl w14, w13, #2
+ldrb w15, [x6, w14, uxtw]
+strb w15, [x10, x11]
+:icmUpdate
+ldr w10, [x12, w13, uxtw #2]
+sub w11, w8, w10, lsr #8
+add w10, w10, w11, asr #2
+str w10, [x12, w13, uxtw #2]
+:isseUpdate
+ldr w10, [x1, #@i]
+ldr w11, [x1, #@j]
+add x12, x12, w13, uxtw #3
+ldrh w10, [x5, w10, sxtw #1]
+ldp w14, w15, [x12]
+mov w16, #-524288
+mov w17, #524287
+sub w10, w8, w10
+mov w13, #4096
+madd w11, w10, w11, w13
+add w10, w10, #16
+add w14, w14, w11, asr #13
+add w15, w15, w10, asr #5
+cmp w14, w16
+csel w14, w14, w16, ge
+cmp w15, w16
+csel w15, w15, w16, ge
+cmp w14, w17
+csel w14, w14, w17, le
+cmp w15, w17
+csel w15, w15, w17, le
+stp w14, w15, [x12]
+
+:cmPredict
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@cm]
+eor w10, w10, w4
+str x10, [x0, #@cxt]
+ubfx w10, w10, #0, #@bits
+ldr w10, [x11, w10, uxtw #2]
+lsr w10, w10, #17
+ldrsh w10, [x6, w10, uxtw #1]
+str w10, [x1, #@i]
+:train
+ldr x10, [x0, #@cxt]
+ldr x11, [x0, #@cm]
+ldr x12, [x0, #@lim]
+ubfx w10, w10, #0, #@bits
+ldr w13, [x11, w10, uxtw #2]
+and w14, w13, #1023
+ldr w15, [x7, w14, uxtw #2]
+sub w16, w8, w13, lsr #17
+cmp w14, w12
+mul w15, w15, w16
+cinc w13, w13, lo
+and w15, w15, #0xfffffc00
+add w13, w13, w15
+str w13, [x11, w10, uxtw #2]
+:avgPredict
+ldr w10, [x1, #@j]
+ldr w11, [x1, #@k]
+movz w12, #@wt
+sub w10, w10, w11
+lsl w11, w11, #8
+madd w10, w10, w12, w11
+asr w10, w10, #8
+str w10, [x1, #@i]
+
+:matchPredict
+ldr x10, [x0, #@a]
+cbz w10, 1f
+ldr x11, [x0, #@lim]
+ldr x12, [x0, #@b]
+ldr x13, [x0, #@ht]
+ldr x14, [x0, #@cxt]
+sub w11, w11, w12
+ubfx w11, w11, #0, #@bufbits
+ldrb w11, [x13, w11, uxtw]
+ldr w10, [x7, w10, uxtw #2]
+eor w14, w14, #7
+lsrv w11, w11, w14
+and w11, w11, #1
+str x11, [x0, #@c]
+cmp w11, #0
+cneg w10, w10, ne
+and w10, w10, #32767
+ldrsh w10, [x6, w10, uxtw #1]
+1:
+str w10, [x1, #@i]
+:matchUpdate
+ldr x10, [x0, #@a]
+ldr x11, [x0, #@c]
+ldr x12, [x0, #@lim]
+ldr x13, [x0, #@ht]
+ldr x14, [x0, #@cxt]
+ldrb w15, [x13, x12]
+cmp w11, w3
+csel w10, w10, wzr, eq
+add w15, w3, w15, lsl #1
+add w14, w14, #1
+strb w15, [x13, x12]
+and w14, w14, #7
+str x14, [x0, #@cxt]
+cbnz w14, 5f
+add w12, w12, #1
+ldr w15, [x2, #@i]
+ldr x16, [x0, #@cm]
+ubfx w12, w12, #0, #@bufbits
+ubfx w15, w15, #0, #@bits
+str x12, [x0, #@lim]
+cbnz w10, 3f
+ldr w11, [x16, w15, uxtw #2]
+sub x11, x12, x11
+str x11, [x0, #@b]
+ubfx w11, w11, #0, #@bufbits
+cbz w11, 4f
+1:
+sub w14, w12, w10
+sub w14, w14, #1
+sub w17, w14, w11
+ubfx w14, w14, #0, #@bufbits
+ubfx w17, w17, #0, #@bufbits
+ldrb w14, [x13, w14, uxtw]
+ldrb w17, [x13, w17, uxtw]
+cmp w14, w17
+b.ne 4f
+add w10, w10, #1
+cmp w10, #255
+b.lo 1b
+b 4f
+3:
+cmp w10, #255
+cinc w10, w10, lo
+4:
+str w12, [x16, w15, uxtw #2]
+5:
+str x10, [x0, #@a]
+
+
+:mixContext
+ldr w10, [x2, #@i]
+movz w11, #@mask
+and w11, w11, w3
+add w10, w10, w11
+ubfx w10, w10, #0, #@bits
+:mix2Predict
+ldr x12, [x0, #@a16]
+str x10, [x0, #@cxt]
+ldr w13, [x1, #@j]
+ldr w14, [x1, #@k]
+ldrh w12, [x12, w10, uxtw #1]
+sub w13, w13, w14
+lsl w14, w14, #16
+madd w13, w12, w13, w14
+asr w13, w13, #16
+str w13, [x1, #@i]
+:mix2Update
+ldr w10, [x1, #@i]
+ldr x11, [x0, #@cxt]
+ldr x12, [x0, #@a16]
+ldr w13, [x1, #@j]
+ldr w14, [x1, #@k]
+ldrh w10, [x5, w10, sxtw #1]
+ldrh w15, [x12, w11, uxtw #1]
+sub w13, w13, w14
+sub w10, w8, w10
+movz w14, #@rate
+mul w10, w10, w14
+asr w10, w10, #5
+mov w16, #4096
+madd w10, w10, w13, w16
+add w15, w15, w10, asr #13
+mov w16, #65535
+cmp w15, #0
+csel w15, w15, wzr, ge
+cmp w15, w16
+csel w15, w15, w16, le
+strh w15, [x12, w11, uxtw #1]
+
+:mixPredict
+ldr x11, [x0, #@cm]
+movz w12, #@mul
+mul x10, x10, x12
+str x10, [x0, #@cxt]
+add x11, x11, x10, lsl #2
+add x12, x1, #@jbytes
+:mixVecStart
+movi v0.4s, #0
+:mixPredQuad
+ldr q1, [x11, #@q]
+ldr q2, [x12, #@q]
+sshr v1.4s, v1.4s, #8
+mla v0.4s, v1.4s, v2.4s
+:mixVecReduce
+addv s0, v0.4s
+fmov w10, s0
+:mixPredInit
+mov w10, wzr
+:mixPredScalar
+ldr w13, [x11, #@woff]
+ldr w14, [x12, #@woff]
+asr w13, w13, #8
+madd w10, w13, w14, w10
+:mixScale
+asr w10, w10, #8
+:mixUpdate
+ldr w10, [x1, #@i]
+ldr x11, [x0, #@cm]
+ldr x12, [x0, #@cxt]
+ldrh w10, [x5, w10, sxtw #1]
+add x11, x11, x12, lsl #2
+add x12, x1, #@jbytes
+sub w10, w8, w10
+movz w13, #@rate
+mul w10, w10, w13
+asr w10, w10, #4
+mov w14, #-524288
+mov w15, #524287
+:mixUpdInit
+dup v0.4s, w10
+dup v1.4s, w14
+dup v2.4s, w15
+:mixUpdQuad
+ldr q3, [x11, #@q]
+ldr q4, [x12, #@q]
+mul v4.4s, v4.4s, v0.4s
+srsra v3.4s, v4.4s, #13
+smax v3.4s, v3.4s, v1.4s
+smin v3.4s, v3.4s, v2.4s
+str q3, [x11, #@q]
+:mixUpdTail
+mov w13, #4096
+:mixUpdScalar
+ldr w16, [x11, #@woff]
+ldr w17, [x12, #@woff]
+madd w17, w10, w17, w13
+add w16, w16, w17, asr #13
+cmp w16, w14
+csel w16, w16, w14, ge
+cmp w16, w15
+csel w16, w16, w15, le
+str w16, [x11, #@woff]
+
+:ssePredict
+ldr w10, [x2, #@i]
+ldr w11, [x1, #@j]
+ldr x12, [x0, #@cm]
+add w10, w10, w3
+lsl w10, w10, #5
+add w11, w11, #992
+mov w13, #1983
+cmp w11, #0
+csel w11, w11, wzr, ge
+cmp w11, w13
+csel w11, w11, w13, le
+add w10, w10, w11, lsr #6
+and w11, w11, #63
+add x13, x10, x11, lsr #5
+str x13, [x0, #@cxt]
+ubfx w10, w10, #0, #@ssebits
+add x12, x12, w10, uxtw #2
+ldp w14, w15, [x12]
+lsr w14, w14, #10
+lsr w15, w15, #10
+sub w15, w15, w14
+lsl w14, w14, #6
+madd w14, w15, w11, w14
+lsr w14, w14, #13
+ldrsh w14, [x6, w14, uxtw #1]
+str w14, [x1, #@i]
+
+
+// Optional full-byte fusion. Dedicated registers never overlap the fragment scratch set.
+// x19 Frame, x20 I/O cursor, x21 stretch, x22 dt2k, x23 ns, x24 dt,
+// w25 low, w26 high, w27 curr (decoder) or data (encoder), w28 c8.
+:fastStart
+stp x19, x20, [sp, #-80]!
+stp x21, x22, [sp, #16]
+stp x23, x24, [sp, #32]
+stp x25, x26, [sp, #48]
+stp x27, x28, [sp, #64]
+mov x19, x3
+mov x20, x4
+mov x21, x6
+mov x22, x7
+ldp x23, x24, [x19]
+ldp w25, w26, [x19, #16]
+ldr w27, [x19, #24]
+mov w28, #1
+mov w4, #1
+:fastBit
+mov w3, w28
+mov x6, x21
+mov x7, x22
+:fastProb
+ldr w10, [x1, #@i]
+sub w11, w26, w25
+ldrh w10, [x5, w10, sxtw #1]
+lsl w10, w10, #1
+orr w10, w10, #1
+umull x10, w10, w11
+add x10, x25, x10, lsr #16
+:fastDecRange
+cmp w27, w25
+ccmp w27, w26, #2, hs
+b.ls 1f
+mov w0, #-1
+ldp x27, x28, [sp, #64]
+ldp x25, x26, [sp, #48]
+ldp x23, x24, [sp, #32]
+ldp x21, x22, [sp, #16]
+ldp x19, x20, [sp], #80
+ret
+1:
+cmp w27, w10
+cset w3, ls
+csel w26, w10, w26, ls
+csinc w25, w25, w10, ls
+2:
+eor w10, w26, w25
+lsr w10, w10, #24
+cbnz w10, 3f
+ldrb w10, [x20], #1
+orr w27, w10, w27, lsl #8
+lsl w26, w26, #8
+orr w26, w26, #255
+lsl w25, w25, #8
+cmp w25, #0
+cinc w25, w25, eq
+b 2b
+3:
+:fastEncRange
+ubfx w3, w27, #7, #1
+lsl w27, w27, #1
+cmp w3, #0
+csel w26, w10, w26, ne
+csinc w25, w25, w10, ne
+2:
+eor w10, w26, w25
+lsr w10, w10, #24
+cbnz w10, 3f
+lsr w10, w26, #24
+strb w10, [x20], #1
+lsl w26, w26, #8
+orr w26, w26, #255
+lsl w25, w25, #8
+cmp w25, #0
+cinc w25, w25, eq
+b 2b
+3:
+:fastTrain
+mov x6, x23
+mov x7, x24
+:fastLoop
+add w28, w3, w28, lsl #1
+add w10, w3, w9, lsl #1
+lsr w11, w28, #4
+bfi w4, w10, #0, #4
+lsl w10, w10, #4
+cmp w11, #1
+orr w10, w10, #1
+csel w4, w10, w4, eq
+cmp w28, #256
+:fastEnd
+stp w25, w26, [x19, #16]
+str w27, [x19, #24]
+str x20, [x19, #32]
+sub w0, w28, #256
+ldp x27, x28, [sp, #64]
+ldp x25, x26, [sp, #48]
+ldp x23, x24, [sp, #32]
+ldp x21, x22, [sp, #16]
+ldp x19, x20, [sp], #80
+ret
+
+
+// Optional variants for cores reporting FEAT_CSSC. The generated fragments
+// below are selected by runtime feature checks, not by the assembler target.
+:findPacked
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@ht]
+add w10, w10, w3, lsl #4
+ubfx w12, w10, #0, #@rowbits
+lsr w13, w10, #@shift
+lsl w12, w12, #4
+and w13, w13, #255
+ldrh w14, [x11, w12, uxtw]
+eor w15, w12, #16
+eor w16, w12, #32
+eor w14, w14, w13
+tst w14, #255
+b.eq 4f
+ldrh w17, [x11, w15, uxtw]
+ldrh w10, [x11, w16, uxtw]
+eor w17, w17, w13
+eor w10, w10, w13
+tst w17, #255
+b.eq 1f
+tst w10, #255
+b.eq 2f
+lsr w17, w17, #8
+lsr w10, w10, #8
+cmp w17, w10
+csel w15, w15, w16, lo
+csel w17, w17, w10, lo
+cmp w17, w14, lsr #8
+csel w12, w12, w15, hs
+add x11, x11, w12, uxtw
+stp x13, xzr, [x11]
+b 4f
+1:
+mov w12, w15
+b 4f
+2:
+mov w12, w16
+4:
+str x12, [x0, #@c]
+:carry
+mov w14, w10
+:loadPrev
+ldr w14, [x1, #@j]
+:predBounds
+mov w15, #-2048
+mov w16, #2047
+:isseChain
+add x12, x12, w13, uxtw #3
+ldp w10, w11, [x12]
+lsl w11, w11, #6
+madd w10, w10, w14, w11
+asr w10, w10, #16
+smax w10, w10, w15
+smin w10, w10, w16
+str w10, [x1, #@i]
+:trainBounds
+mov w16, #-524288
+mov w17, #524287
+:isseShort
+ldr w10, [x1, #@i]
+ldr w11, [x1, #@j]
+add x12, x12, w13, uxtw #3
+ldrh w10, [x5, w10, sxtw #1]
+ldp w14, w15, [x12]
+sub w10, w8, w10
+mov w13, #4096
+madd w11, w10, w11, w13
+add w10, w10, #16
+add w14, w14, w11, asr #13
+add w15, w15, w10, asr #5
+smax w14, w14, w16
+smax w15, w15, w16
+smin w14, w14, w17
+smin w15, w15, w17
+stp w14, w15, [x12]
+:tailLoad
+add x16, x11, #@tail
+add x17, x12, #@tail
+ldr q5, [x16]
+ldr q6, [x17]
+:tailStore
+mul v6.4s, v6.4s, v0.4s
+srsra v5.4s, v6.4s, #13
+smax v5.4s, v5.4s, v1.4s
+smin v5.4s, v5.4s, v2.4s
+str q5, [x16]
