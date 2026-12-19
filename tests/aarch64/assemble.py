@@ -11,7 +11,7 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parents[2] / "src/libzpaq/aarch64"
 sys.path.insert(0, str(BACKEND))
-import stencils  # noqa: E402
+import stencils
 
 
 def compare(words, assembly):
@@ -61,6 +61,38 @@ def check_fields(code):
     print("COMP immediate forms:", len(seen), "values:", len(words), flush=True)
 
 
+def check_relocations():
+    # A label at the end of the same fragment names its continuation.
+    stencils.check_labels(
+        [("a", "1:"), ("a", "cbnz w0, 1b"), ("a", "b.eq 3f"), ("a", "3:"), ("b", "ret")]
+    )
+    failures = 0
+    for branch in (
+        "b.ne 3f",
+        "cbnz w10, 3f",
+        "tbz w4, #7, 3f",
+        "b 3f",
+        "b 3b",
+        "bl 3f",
+        "bne 3f",
+        "bc.hi 3f",
+        "adr x0, 3f",
+        ".long 0x14000002",
+    ):
+        # Clang can assemble both fragments next to each other. Moving the
+        # second one must never leave an encoded displacement in the first.
+        rows = [("a", branch), ("b", "3:"), ("b", "ret")]
+        if branch.endswith("3b"):
+            rows = [("a", "3:"), ("a", "ret"), ("b", branch)]
+        try:
+            stencils.check_labels(rows)
+        except ValueError:
+            failures += 1
+        else:
+            raise ValueError(("cross-fragment branch", branch))
+    print("branch isolation:", failures, "invalid transfers rejected")
+
+
 def check_fragments():
     """Execute the C++ fragment *builder* for representative valid model fields."""
     if stencils.build() != (BACKEND / "generated.hpp").read_text():
@@ -93,7 +125,9 @@ def check_fragments():
             mul=width, lane=lane, tail=(width - 4) * 4, jbytes=x * 4, q=lane // 4, woff=lane
         )
         for key, slot in zip(
-            ("lim", "cxt", "a", "b", "c", "cm", "ht", "a16"), (0, 1, 2, 3, 4, 5, 8, 11), strict=True
+            ("lim", "cxt", "a", "b", "c", "cm", "ht", "a16"),
+            (0, 1, 2, 3, 4, 5, 8, 11),
+            strict=True,
         ):
             values[key] = x * 14 + slot
         for statement in code:
@@ -119,7 +153,9 @@ def check_fragments():
         )
         raw = subprocess.check_output([exe])
     compare(struct.unpack(f"<{len(raw) // 4}I", raw), text)
-    print("C++ fragment output matches Clang:", len(names), "fragments,", len(raw) // 4, "words")
+    print(
+        "C++ fragment output matches Clang:", len(names), "fragments,", len(raw) // 4, "words"
+    )
 
 
 def main():
@@ -127,6 +163,7 @@ def main():
     parser.add_argument("executable", type=Path)
     args = parser.parse_args()
     check_integer(args.executable.resolve())
+    check_relocations()
     check_fragments()
 
 

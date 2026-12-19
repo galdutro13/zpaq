@@ -14,7 +14,16 @@ HERE = Path(__file__).resolve().parent
 # Tuple: C++ expression, scale in assembler, minimum and maximum field value.
 params = {
     k: (f"(std::uint64_t(i)*14+{n})", 8, 0, 4095)
-    for k, n in {"lim": 0, "cxt": 1, "a": 2, "b": 3, "c": 4, "cm": 5, "ht": 8, "a16": 11}.items()
+    for k, n in {
+        "lim": 0,
+        "cxt": 1,
+        "a": 2,
+        "b": 3,
+        "c": 4,
+        "cm": 5,
+        "ht": 8,
+        "a16": 11,
+    }.items()
 }
 params.update({k: (k, 4, 0, 255) for k in ["i", "j", "k", "lane"]})
 params.update({k: (k, 1, 0, 255) for k in ["rate", "mask", "mul", "wt"]})
@@ -42,7 +51,7 @@ def textsection(path):
             n = struct.unpack_from("<I", data, offset + 64)[0]
             for i in range(n):
                 loc = offset + 72 + i * 80
-                sect, seg, addr, sz, off, align, reloff, nreloc = struct.unpack_from(
+                sect, _seg, _addr, sz, off, _align, _reloff, nreloc = struct.unpack_from(
                     "<16s16sQQ4I", data, loc
                 )
                 if sect.rstrip(b"\0") == b"__text":
@@ -63,6 +72,40 @@ def compile_all(asm):
             check=True,
         )
         return textsection(obj)
+
+
+def check_labels(rows):
+    """Each fragment may be relocated independently. Forbid links across fragments."""
+    start = 0
+    while start < len(rows):
+        name = rows[start][0]
+        end = start + 1
+        while end < len(rows) and rows[end][0] == name:
+            end += 1
+        labels = {}
+        for i in range(start, end):
+            line = rows[i][1]
+            if line.endswith(":"):
+                if not re.fullmatch(r"[0-9]+:", line):
+                    raise ValueError(f"invalid local label in {name}: {line}")
+                labels.setdefault(line[:-1], []).append(i)
+        for i in range(start, end):
+            line = rows[i][1]
+            op = line.split()[0].lower()
+            if op in {"bl", "br", "blr", "adr", "adrp"} or op.startswith("."):
+                raise ValueError(f"non-local transfer in {name}: {line}")
+            # Accept both spellings of the conditional branch mnemonic.
+            conditional = re.fullmatch(
+                r"b(?:c?\.)?(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le|al|nv)", op
+            )
+            if op in {"b", "cbz", "cbnz", "tbz", "tbnz"} or conditional:
+                m = re.search(r"(?:\s|,)([0-9]+)([fb])$", line)
+                if m:
+                    forward = m[2] == "f"
+                    if any((dest > i) == forward for dest in labels.get(m[1], ())):
+                        continue
+                raise ValueError(f"branch leaves fragment {name}: {line}")
+        start = end
 
 
 def build(filename="stencils.a64"):
@@ -86,9 +129,11 @@ def build(filename="stencils.a64"):
                 raise ValueError("invalid stencil " + line)
             rows.append((name, line))
 
+    check_labels(rows)
+
     def inputs(test):
         def sub(m):
-            expr, scale, low, high = params[m.group(1)]
+            _, scale, low, high = params[m.group(1)]
             return str([low, low + 1, high, (low + high) // 2][test] * scale)
 
         return "\n".join(re.sub(r"@(\w+)", sub, line) for _, line in rows) + "\n"
@@ -112,9 +157,9 @@ def build(filename="stencils.a64"):
         a, b, c, d = text[loc::count]
         loc += 1
         fields = re.findall(r"@(\w+)", line)
-        word = "0x%08xu" % a
+        word = f"0x{a:08x}u"
         if fields:
-            expr, scale, low, high = params[fields[0]]
+            expr, _, low, high = params[fields[0]]
             delta = b - a
             if (
                 delta <= 0
