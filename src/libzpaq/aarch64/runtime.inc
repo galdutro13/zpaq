@@ -149,7 +149,10 @@ Image Arena::publish(const Words& words, int update, PublishTimes* times, CopyMo
 }
 
 Arena& arena() {
-  static Arena shared;
-  return shared;
+  // Generated functions can be used by clients with static storage duration.
+  // The process releases this bounded region after the last static destructor.
+  alignas(Arena) static std::byte storage[sizeof(Arena)];
+  static Arena* const shared = ::new (storage) Arena;
+  return *shared;
 }
 }  // namespace libzpaq::a64

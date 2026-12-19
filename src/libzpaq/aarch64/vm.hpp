@@ -1,6 +1,6 @@
 // Direct translation of the ZPAQL instruction set. Integer state is modulo 2^32.
 #pragma once
-#include "runtime.hpp"
+#include "cache.hpp"
 #include "ssa.hpp"
 #include <algorithm>
 #include <system_error>
@@ -345,28 +345,26 @@ inline Words buildVm(const FlowGraph& graph, unsigned mb, unsigned hb, int passe
   }
   return VmCompiler(mb, hb).compile(graph);
 }
-inline Words buildVm(Program code, unsigned mb, unsigned hb) {
-  FlowGraph graph(code);
 #ifdef ZPAQ_A64_VM_PASSES
-  constexpr int passes = ZPAQ_A64_VM_PASSES;
+inline constexpr int vmPasses = ZPAQ_A64_VM_PASSES;
 #else
-  constexpr int passes = -2;
+inline constexpr int vmPasses = -2;
 #endif
 #ifdef ZPAQ_A64_VM_REGISTERS
-  constexpr unsigned registers = ZPAQ_A64_VM_REGISTERS;
+inline constexpr unsigned vmRegisters = ZPAQ_A64_VM_REGISTERS;
 #else
-  constexpr unsigned registers = 5;
+inline constexpr unsigned vmRegisters = 5;
 #endif
-  static_assert(passes >= -2 && passes <= int(ssa::all) && registers >= 1 && registers <= 5);
-  return buildVm(graph, mb, hb, passes, registers);
-}
-
-inline Image compileVm(Program code, unsigned mb, unsigned hb,
-                       FlowFailure* why = nullptr) noexcept {
+static_assert(vmPasses >= -2 && vmPasses <= int(ssa::all) && vmRegisters >= 1 && vmRegisters <= 5);
+inline Image compileVm(Program code, unsigned mb, unsigned hb, FlowFailure* why = nullptr,
+                       bool post = false, CacheReport* report = nullptr) noexcept {
   FlowFailure failure;
   try {
-    auto words = buildVm(code, mb, hb);
-    Image result = arena().publish(words);
+    Target target{post ? EntryKind::postprocessor : EntryKind::context, mb, hb, Word(vmPasses),
+                  vmRegisters};
+    Image result = bindCode(
+        {target, code, {}},
+        [&](int&) { return buildVm(FlowGraph(code), mb, hb, vmPasses, vmRegisters); }, report);
     if (result) return result;
     failure.issue = FlowIssue::publication;
   } catch (FlowFailure issue) {

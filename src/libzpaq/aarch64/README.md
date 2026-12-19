@@ -152,3 +152,28 @@ when SSA exceeds the image size limit. The default `-2` avoids SSA analysis
 below 32 instructions. It selects SSA for multiple branch fusions, long runs
 or substantial context programs. The small LZ77 program with a single
 fusion keeps the direct emitter.
+
+## Process cache
+
+`cache.hpp` uses a power-of-two index at no more than half occupancy.
+A hit requires exact equality of both byte sequences, their lengths, the
+entry kind, VM dimensions, emitter and ABI versions, selected instructions,
+register budget and fusion options. The ordinary predictor serves both
+directions and its COMP bytes include the dimensions of every component.
+It never depends on a particular HCOMP program. Standalone VM entries use
+only their own bytecode and memory dimensions.
+
+The cache lock covers lookup, compilation and installation. All allocation
+for a retained key is complete before publication. A failed compilation
+can be retried by a different client. Only installed immutable images are
+shared. The interpreter runs after a refusal. A client with an active
+binding needs no further cache lookup in a bit or byte loop.
+
+The maximums are 2048 entries, 8 MiB of executable memory including alignment,
+and separately 8 MiB of copied key bytes plus bounded index overhead. At a
+limit the process can keep using earlier entries. There is no eviction.
+The global instances of the index and arena live through static destruction.
+Each record owns both byte sequences. Local test instances use ordinary RAII.
+`ZPAQ_A64_UNCACHED` selects the diagnostic direct publication path.
+`ZPAQ_A64_TRACE` adds `@@cache` lines with entry kind, failure reason and
+lock wait, generation and installation durations in nanoseconds.

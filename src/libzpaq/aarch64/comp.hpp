@@ -2,7 +2,7 @@
 // The header is immutable during compilation. All live pointers are call arguments.
 #pragma once
 #include "model.hpp"
-#include "runtime.hpp"
+#include "cache.hpp"
 #include "fragments.hpp"
 #include <system_error>
 #include <sys/sysctl.h>
@@ -244,11 +244,18 @@ class ModelCompiler final : private Fragments {
   }
 };
 
-inline Image compileModel(ModelBytes model, ModelOptions options = {}) noexcept {
+inline Target modelTarget(ModelOptions options) noexcept {
+  Target t{EntryKind::predictor};
+  t.options = Word(options.mix) | (Word(options.vectorTail) << 4) | (Word(options.immediate) << 5);
+  if (options.cssc && hasCssc()) t.isa |= 2;
+  return t;
+}
+inline Image compileModel(ModelBytes model, ModelOptions options = {},
+                          CacheReport* report = nullptr) noexcept {
   try {
-    int offset = 0;
-    auto words = ModelCompiler(options).build(model, offset);
-    return arena().publish(words, offset);
+    return bindCode(
+        {modelTarget(options), {}, model},
+        [&](int& offset) { return ModelCompiler(options).build(model, offset); }, report);
   } catch (Rejection) {
   } catch (const std::bad_alloc&) {
   } catch (const std::system_error&) {

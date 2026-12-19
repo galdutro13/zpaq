@@ -100,3 +100,25 @@ prediction, training and HCOMP per bit. Both sides receive equal bit
 streams with separate adaptive state, continuing between pairs. Role order
 alternates. The first round of each series warms up. Neither the diagnostic
 time nor a ratio of the separate medians decides whole-operation speedup.
+
+### Code cache
+
+With the JIT active the checks include collision, interrupted installation,
+1, 4 and 8 workers, entry, code and metadata pressure. Each limit uses
+a new process. To repeat the longer stress run after `check-jit-a64`
+
+```sh
+build/jit-a64/local/j1-n1/a64-cache stress 90
+```
+
+To isolate the repeated binding cost, build the same revision with JIT
+enabled once with `-DZPAQ_A64_UNCACHED` and once without it, applying each
+configuration to both library and `cache.cpp`. Compile the observer as in
+the SSA example. Pass the uncached and cached observers, in that order,
+to `python3 tests/aarch64/cache_bench.py`. Its stdout is the raw CSV.
+The two halves of the predictor and context binding are separate lookups.
+Each worker measures its own time. The diagnostic reports the slowest
+worker per phase. Use `campaign.py --scope lib --batch 8` separately
+to measure end-to-end reuse. For multiple blocks, use a 4 MiB CLI case
+with `--levels 1 --methods 10 --kinds mixed --nbytes 4194304`. These
+diagnostics are separate from the 72-cell comparison.

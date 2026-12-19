@@ -1634,10 +1634,17 @@ int Predictor::predict() {
 #ifdef ZPAQ_A64_TRACE
       const auto started=a64::trace::Clock::now();
 #endif
-      const auto image=a64::compileModel({&z.header[6],size_t(z.cend-6)});
+      a64::CacheReport* report=nullptr;
+#ifdef ZPAQ_A64_TRACE
+      a64::CacheReport lookup;
+      report=&lookup;
+#endif
+      const auto image=a64::compileModel({&z.header[6],size_t(z.cend-6)}, {}, report);
       pcode=image.start;
       pcode_size=image ? image.update : -1;
 #ifdef ZPAQ_A64_TRACE
+      std::fprintf(stderr,"@@cache C %s %llu %llu %llu\n",a64::describe(lookup.reason),
+                   lookup.wait,lookup.build,lookup.install);
       std::fprintf(stderr,"@@bind C %d %lld\n@@comp %u %d %d %d\n",int(image.hit),
                    a64::trace::elapsed(started),unsigned(z.header[6]),
                    image.bytes,image.update,int(image.hit));
@@ -1721,13 +1728,20 @@ void ZPAQL::run(U32 input) {
 #endif
     a64::Image image;
     a64::FlowFailure why;
+    a64::CacheReport* report=nullptr;
+#ifdef ZPAQ_A64_TRACE
+    a64::CacheReport lookup;
+    report=&lookup;
+#endif
     if (hend>hbegin && hbegin>=0 && hend<=header.isize())
       image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
-                           std::countr_zero(m.size()),std::countr_zero(h.size()),&why);
+                           std::countr_zero(m.size()),std::countr_zero(h.size()),&why,header[6]==0,report);
     rcode=image.start;
     rcode_size=image ? image.bytes : -1;
 #ifdef ZPAQ_A64_TRACE
     const bool post=header[6]==0;
+    std::fprintf(stderr,"@@cache %c %s %llu %llu %llu\n",post?'P':'H',
+                 a64::describe(lookup.reason),lookup.wait,lookup.build,lookup.install);
     if (!image) std::fprintf(stderr,"@@declined %c %s %u\n",post?'P':'H',
                               a64::describe(why.issue),why.pc);
     std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
