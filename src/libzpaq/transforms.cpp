@@ -104,7 +104,7 @@ class LZBuffer final: public libzpaq::Reader {
   void write_match(unsigned len, unsigned off);
   void fill();  // encode to buf
   template<bool UseSuffixArray, unsigned Mode=0, unsigned Match=0,
-           unsigned Bucket=0, unsigned Ahead=0> void fillLz();
+           unsigned Bucket=0, unsigned Ahead=0, bool Fixed=false> void fillLz();
 
   // write k bits of x
   void putb(unsigned x, int k) {
@@ -303,6 +303,16 @@ void LZBuffer::fill() {
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_SPEC)
   if (!minMatch2) {
     if (!isa && level==1 && !lookahead) {
+#ifndef ZPAQ_A64_NO_FIXED_HASH
+      // These hash tables have exactly 2^20 or 2^21 slots. A caller
+      // can request the same match length with other dimensions.
+      if (bucket==7 && shift1==4) {
+        if (minMatch==5 && checkbits==12 && htsize==(1u<<20))
+          return fillLz<false,1,5,7,0,true>();
+        if (minMatch==6 && checkbits==11 && htsize==(1u<<21))
+          return fillLz<false,1,6,7,0,true>();
+      }
+#endif
       if (bucket==7 && minMatch==5) return fillLz<false,1,5,7>();
       if (bucket==7 && minMatch==6) return fillLz<false,1,6,7>();
       if (bucket==3 && minMatch==4) return fillLz<false,1,4,3>();
@@ -320,7 +330,8 @@ void LZBuffer::fill() {
 
 // Only the search and index updates depend on the strategy. Both paths
 // use the same decision to emit a match or keep accumulating literals.
-template<bool UseSuffixArray, unsigned Mode, unsigned Match, unsigned Bucket, unsigned Ahead>
+template<bool UseSuffixArray, unsigned Mode, unsigned Match, unsigned Bucket, unsigned Ahead,
+         bool Fixed>
 void LZBuffer::fillLz() {
   // The generic instantiations always read their parameters from the header.
   const int level=Mode ? int(Mode) : this->level;
@@ -328,6 +339,12 @@ void LZBuffer::fillLz() {
   const unsigned minMatch2=Mode ? 0u : this->minMatch2;
   const unsigned lookahead=Mode ? Ahead : this->lookahead;
   const unsigned bucket=Mode ? Bucket : this->bucket;
+  static_assert(!Fixed || (!UseSuffixArray && Mode==1 && Bucket==7 && Ahead==0 &&
+                           (Match==5 || Match==6)), "unsupported hash dimensions");
+  const unsigned shift1=Fixed ? 4u : this->shift1;
+  const int minMatchBoth=Fixed ? int(Match)+4 : this->minMatchBoth;
+  const int checkbits=Fixed ? (Match==5 ? 12 : 11) : this->checkbits;
+  const unsigned htsize=Fixed ? (Match==5 ? 1u<<20 : 1u<<21) : this->htsize;
   unsigned lit=0;  // number of output literals pending
   const unsigned mask=(1<<checkbits)-1;
   const auto matchAt=[&](unsigned p, unsigned length) {

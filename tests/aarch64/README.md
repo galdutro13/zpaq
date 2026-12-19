@@ -517,3 +517,17 @@ bitmap nor the result depends on which hints the CPU honors.
 Define `ZPAQ_A64_NO_RANK_PREFETCH` to time this independently of the
 score check. The rank test covers both sides of the block threshold,
 the final 67 queries, different bucket lengths and gaps in activation.
+
+### Fixed table dimensions at level one
+
+The single-table matcher can use constants for two common layouts.
+Both require mode 1, bucket mask 7, first shift 4, no secondary match
+and no lookahead. A minimum length of 5 requires 2^20 entries and 12
+confirmation bits. Length 6 requires 2^21 entries and 11 bits. Every
+other combination uses the previous path. The table overwrite order,
+position encoding and tie-breaking rules remain shared. Define
+`ZPAQ_A64_NO_FIXED_HASH` to retain runtime dimensions in all layouts.
+
+Compare the two builds with `lz.py --steps --extended --prefixes`.
+Test the numeric method and nearby explicit parameters, including
+different block exponents, table sizes and match lengths.
