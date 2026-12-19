@@ -342,3 +342,41 @@ After building the four variants, `python3 tests/aarch64/interpreter.py BUILD B 
 links the same observer against each static library, including A. It compares
 the dumps of all registers, data memories, observable callbacks and pending
 output byte for byte. These tests use private state only in test code.
+
+The loop may execute consecutive operations in one dispatch. This
+includes loading from R or D before an immediate test and optional JF. A
+shift from C may be stored back to C. A byte copy may increment both
+cursors. Lookahead uses fall-through only. Jumps still enter individual
+instructions and single steps never fuse. Use `ZPAQ_A64_NO_JOIN` for a
+control.
+
+## Exact lazy2 code generation
+
+The automatic, batched PCOMP compiler has one extra lowering for the
+302-byte lazy2 program emitted by `makeConfig` with no extra offset bits
+and no E8E9 filter. Selection compares the entire code string. Other
+programs and forced compiler passes continue through the general VM.
+`ZPAQ_A64_NO_LAZY` disables the specialization.
+
+`lazy.hpp` emits the state machine for the actual ring width. C holds the
+pending bits, D their count, and R1 selects length, offset or literal
+processing. R2 through R4 retain the length, offset width and ring cursor.
+The live match state in R6/R7 is preserved. The emitter also handles
+malformed bitstreams. EOS, both OUTs and HALT expose exactly the original
+registers and PC. The code reads only the supplied input span. An OUT that
+fills the buffer is always scalar, with the regular continuation protocol.
+
+Literal vectors require a valid bit count, sufficient visible input, a
+valid carry and room for an interior group of 16. Match copies can use
+16 or four bytes, with independent source and destination ring checks.
+A group may depend on bytes written by prior groups but cannot depend
+on a write within itself. Use scalar steps on overlap or at the edges.
+
+Admission prices input and estimated expansion separately. A decimal
+size in an already buffered segment comment is an optional, untrusted
+estimate. It is capped and discounted on partial requests. It cannot set
+a byte count for reading, writing or allocating. Initial cost differs
+between B and D because C and D have the cheaper interpreter loop.
+`tests/aarch64/lazy.cpp` checks mutations of every signature byte, ring
+wrap, input guard pages, arbitrary VM states, ABI preservation, suspended
+and failing writes, checksums and misleading comments.

@@ -145,31 +145,39 @@ void Predictor::offer(unsigned direction, size_t symbols, bool eligible) {
     z.scheduleVm(left,true);
 }
 
-void Decoder::offerPost(ZPAQL& output, size_t left) {
+void Decoder::offerPost(ZPAQL& output, size_t left, size_t suggested) {
   if (left>=128 && output.rcode_size < -1 && output.rcode_size!=a64::policy::stay)
-    output.scheduleVm(left,pr.isModeled() && pr.pcode_size>=0);
+    output.scheduleVm(left,pr.isModeled() && pr.pcode_size>=0,suggested);
 }
 
 // Lookahead is a scheduling estimate, never a decoding or read limit.
-size_t Decoder::estimateSymbols(int n, bool atHeader) {
-  size_t nbytes=wpos-rpos;
-  if (in && typeid(*in)==typeid(StringBuffer))
-    nbytes+=static_cast<StringBuffer*>(in)->remaining();
+size_t Decoder::originalSizeHint() {
   // An archive comment can begin with the original length. Use it only
   // when the terminated comment is still inside this refill. An untrusted
   // hint controls neither the decoder nor the number of bytes read.
-  if (atHeader && rpos>=4 && !buf[rpos-1] && !buf[rpos-2]) {
+  if (rpos>=4 && !buf[rpos-1] && !buf[rpos-2]) {
     U32 i=rpos-2;
     while (i && rpos-i<128 && buf[i-1]) --i;
     if (i && !buf[i-1]) {
       size_t suggested=0;
       while (i<rpos-2 && buf[i]>='0' && buf[i]<='9' && suggested<a64::policy::limit)
         suggested=suggested*10+unsigned(buf[i++]-'0');
-      if (suggested && (i==rpos-2 || buf[i]==' ')) {
-        const bool possibleLz=pr.z.header[6]==2 && pr.z.hend-pr.z.hbegin>24;
-        const size_t bound=std::min<size_t>(nbytes,a64::policy::limit)*(possibleLz?4:24);
-        nbytes=std::min(suggested,bound);
-      }
+      if (suggested && (i==rpos-2 || buf[i]==' '))
+        return std::min<size_t>(suggested,a64::policy::limit);
+    }
+  }
+  return 0;
+}
+
+size_t Decoder::estimateSymbols(int n, bool atHeader) {
+  size_t nbytes=wpos-rpos;
+  if (in && typeid(*in)==typeid(StringBuffer))
+    nbytes+=static_cast<StringBuffer*>(in)->remaining();
+  if (atHeader) {
+    if (const auto suggested=originalSizeHint()) {
+      const bool possibleLz=pr.z.header[6]==2 && pr.z.hend-pr.z.hbegin>24;
+      const size_t bound=std::min<size_t>(nbytes,a64::policy::limit)*(possibleLz?4:24);
+      nbytes=std::min(suggested,bound);
     }
   }
   return n<0 ? nbytes : std::min(nbytes,size_t(n));
@@ -643,6 +651,14 @@ bool Decompresser::decompress(int n) {
   }
 
 #if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+  // Loading PCOMP can overwrite the header refill. Save only a bounded
+  // cost hint beforehand. Stored frames beginning with zero have no PCOMP.
+  size_t suggested=0;
+#if !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY)
+  if (first && !dec.pr.isModeled() && (n<0 || n>=128) &&
+      (dec.wpos-dec.rpos<5 || dec.buf[dec.rpos+4]!=0))
+    suggested=dec.originalSizeHint();
+#endif
   if ((dec.pr.pcode_size < -1 || (dec.pr.pcode && (dec.pr.pcode_size&a64::compact))) &&
       dec.pr.isModeled() && (n<0 || n>=128))
     dec.pr.offer(a64::decodeByte,dec.estimateSymbols(n,first),true);
@@ -657,7 +673,11 @@ bool Decompresser::decompress(int n) {
   if (pp.getState()!=PASS_THROUGH && (n<0 || n>=128)) {
     const size_t left=dec.pr.isModeled() ? dec.estimateSymbols(n,false)
         : n<0 ? dec.curr : std::min(dec.curr,U32(n));
-    dec.offerPost(pp.z,left);
+    // Discount an optional output-size hint for a partial request.
+    // Both multiplicands fit 32 bits and curr is positive in this branch.
+    if (suggested && n>=0 && U32(n)<dec.curr)
+      suggested=suggested*U32(n)/dec.curr;
+    dec.offerPost(pp.z,left,suggested);
   }
 #endif
   if (!dec.pr.isModeled()) {

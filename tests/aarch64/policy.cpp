@@ -19,6 +19,22 @@ void libzpaq::error(const char* s) {
 static void thresholds() {
   using namespace choice;
   location = "thresholds";
+  static_assert(lazyWork(0, SIZE_MAX) == 0);
+  static_assert(lazyWork(32768, 0) == 32768 && lazyWork(640, 640) == 640);
+  static_assert(lazyWork(640, 640 + 4) == 641);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
+  static_assert(lazyWork(640, 640 + 3) == 641);
+  static_assert(lazyWork(640, 4 * 640) == 1280);
+  static_assert(lazyWork(640, 4 * 640 + 5) == 1280);
+  static_assert(lazyWork(640, 4 * 640 + 6) == 1281);
+  static_assert(lazyWork(640, SIZE_MAX) == 1280 + 20 * 640 / 6);
+  static_assert(lazyWork(limit - 1, SIZE_MAX) == limit);
+#else
+  static_assert(lazyWork(640, 640 + 3) == 640);
+  static_assert(lazyWork(640, 4 * 640) == 1120);
+#endif
+  static_assert(lazyWork(640, SIZE_MAX) == lazyWork(640, 24 * 640));
+  static_assert(lazyWork(limit, SIZE_MAX) == limit);
   constexpr Estimate weak{{0, -5}, {0, 0}};
   static_assert(choose(limit, weak, Presence::hit, Presence::hit).threshold == never);
   constexpr Estimate exact{{400, 10}, {5400, 20}};
@@ -251,6 +267,8 @@ static void hints() {
     d.rpos = U32(header.size());
     d.wpos = d.rpos + 1000;
     std::memcpy(&d.buf[0], header.data(), header.size());
+    const size_t expected = comment == "4096" || comment == "4096 jDC" ? 4096 : 0;
+    compare(d.originalSizeHint(), expected, "invalid or excessive comment");
     auto n = d.estimateSymbols(-1, true);
     require(n <= 24000 && (n == 1000 || n == 4096 || n == 24000), "invalid mark");
     require(d.estimateSymbols(1, true) <= 1 && d.estimateSymbols(0, true) == 0, "partial cap");
@@ -258,9 +276,19 @@ static void hints() {
   }
   for (int n = 0; n < 4; ++n) {
     d.rpos = d.wpos = n;
-    require(d.estimateSymbols(-1, true) == 0, "empty lookahead");
+    require(d.estimateSymbols(-1, true) == 0 && !d.originalSizeHint(), "empty lookahead");
   }
-  std::puts("seven comment hints, empty refills, partial request limits OK");
+  for (std::string suffix : {"", " size"}) {
+    std::string text(1, 0);
+    text += "99999999" + suffix;
+    text.append(2, 0);
+    d.rpos = U32(text.size());
+    d.wpos = d.rpos + 1;
+    std::memcpy(&d.buf[0], text.data(), text.size());
+    compare(d.originalSizeHint(), size_t(choice::limit), "saturated hint");
+    compare(d.estimateSymbols(-1, true), size_t(24), "visible cap");
+  }
+  std::puts("nine comment hints, empty refills, partial request limits OK");
 }
 #endif
 

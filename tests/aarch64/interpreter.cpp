@@ -89,6 +89,46 @@ static void one(const Bytes& code, U32 input, int cap, int throwAt) {
   invalid += outcome == "ZPAQL execution error";
   failures += outcome == "writer";
 }
+
+// Run the same bytes from each reachable entry, including the interior
+// of a sequence, and compare truncations against the single-step path.
+static void adjacent() {
+  location = "adjacent instructions";
+  for (U32 x : {0u, 1u, 15u, 31u, 32u, 128u, 255u, 256u, 0x80000000u, 0xffffffffu}) {
+    for (U8 n : {0, 1, 31, 32, 64, 127, 128, 255}) {
+      for (const auto& seq : {Bytes{7, n, 223, U8(x), 47, 1}, Bytes{67, 239, n, 47, 1},
+                              Bytes{66, 215, n, 80}, Bytes{66, 175, n}, Bytes{69, 96, 17, 9}}) {
+        auto program = seq;
+        program.insert(program.end(), {1, 57, 57, 56, 0});
+        one(program, x, 1, 0);
+        one(program, x, 2, 1);
+        for (unsigned i = 1; i <= seq.size(); ++i)
+          one(Bytes(seq.begin(), seq.begin() + i), x, 3, 0);
+        for (unsigned entry = 0; entry < seq.size();) {
+          auto into = program;
+          into.insert(into.begin(), {63, U8(entry)});
+          one(into, x, 4, 0);
+          entry += (seq[entry] & 7) == 7 ? 2 : 1;
+        }
+      }
+      // Conditional jumps through both ends of the signed 8-bit range.
+      Bytes forward{28, 67, 239, n, 47, 127};
+      forward.resize(forward.size() + 127, 0);
+      forward.insert(forward.end(), {57, 56, 0});
+      one(forward, x, 3, 0);
+      Bytes backward{63, 122, 57, 56};
+      backward.resize(124, 0);
+      backward.insert(backward.end(), {28, 67, 239, n, 47, 128, 56, 0});
+      one(backward, x, 3, 0);
+      one({28, 25, 67, 239, n, 47, 250, 57, 56, 0}, x, 2, 0);
+      one({71, 4, 55, n, 2, 55, n, 7, n, 223, 0, 47, 247, 57, 56, 0}, x, 2, 0);
+      // Enter at operands by making them instructions in their own right.
+      one({63, 1, 7, 57, 223, 56, 47, 0, 56, 0}, x, 1, 0);
+      one({63, 2, 66, 215, 57, 80, 56, 0}, x, 1, 0);
+    }
+  }
+}
+
 int main(int argc, char** argv) try {
   dump = argc == 2 && std::string_view(argv[1]) == "--dump";
   for (unsigned op = 0; op < 256; ++op) {
@@ -112,6 +152,7 @@ int main(int argc, char** argv) try {
     one({79, 5, 10, 8, 223, 0, 8, 47, 249, 56, 0}, x, 1, 0);
     for (U8 k : {8, 16, 24, 32, 40, 48}) one({k, k, 57, 56, 0}, x, 1, 0);
   }
+  adjacent();
   require(invalid && failures && writes, "missing outcome");
   std::fprintf(dump ? stderr : stdout,
                "256 opcodes, %u calls, errors=%u observable writes=%u exceptions=%u OK\n", calls,

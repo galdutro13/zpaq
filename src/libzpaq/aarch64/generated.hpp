@@ -843,3 +843,31 @@
   void pairNext() {
     emit(0x7104039fu);  // cmp w28, #256
   }
+
+  void lazyMatch() {
+    emit(0x3ce44820u);  // ldr q0, [x1, w4, uxtw]
+    emit(0x3cac4820u);  // str q0, [x1, w12, uxtw]
+    emit(0x3cae49a0u);  // str q0, [x13, w14, uxtw]
+  }
+
+  void lazyLiterals() {
+    emit(0x3cc10620u);  // ldr q0, [x17], #16
+    emit(0x510020e4u);  // sub w4, w7, #8
+    emit(0x4e010ce1u);  // dup v1.16b, w7
+    emit(0x4e010c82u);  // dup v2.16b, w4
+    emit(0x4f00e403u);  // movi v3.16b, #0
+    emit(0x4e1f1cc3u);  // mov v3.b[15], w6
+    emit(0x6e214401u);  // ushl v1.16b, v0.16b, v1.16b
+    emit(0x6e224402u);  // ushl v2.16b, v0.16b, v2.16b
+    emit(0x0e1f3c46u);  // umov w6, v2.b[15]
+    emit(0x6e027863u);  // ext v3.16b, v3.16b, v2.16b, #15
+    emit(0x4ea31c20u);  // orr v0.16b, v1.16b, v3.16b
+    emit(0x3cac4820u);  // str q0, [x1, w12, uxtw]
+    emit(0x3cae49a0u);  // str q0, [x13, w14, uxtw]
+  }
+
+  void lazyTiny() {
+    emit(0xbc644820u);  // ldr s0, [x1, w4, uxtw]
+    emit(0xbc2c4820u);  // str s0, [x1, w12, uxtw]
+    emit(0xbc2e49a0u);  // str s0, [x13, w14, uxtw]
+  }

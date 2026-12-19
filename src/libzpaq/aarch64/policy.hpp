@@ -78,6 +78,22 @@ constexpr Estimate estimate(Unit unit, Word components, Word bytes) {
   return {{3500 + 550 * Cost(n) + 55 * p, direct}, {5600 + 1150 * Cost(n) + 150 * p, opt}};
 }
 
+// A canonical lazy2 match costs more per input symbol when it expands to
+// many output bytes. The hint cannot authorize reads or size allocations.
+// Price at most 24 output bytes per projected symbol and cap total work.
+constexpr Word lazyWork(Word count, size_t original) {
+  count = std::min(count, limit);
+  const auto hint = std::min<size_t>(original, 24 * count);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
+  // A long match has less marginal interpretation cost than several short ones.
+  const auto extra = hint > count ? hint - count : 0;
+  const auto shortRuns = std::min<size_t>(extra, 3 * count);
+  return Word(std::min<size_t>(limit, count + shortRuns / 3 + (extra - shortRuns) / 6));
+#else
+  return hint <= count ? count : Word(std::min<size_t>(limit, count + (hint - count) / 4));
+#endif
+}
+
 inline Presence availability(const CacheKey& key) noexcept {
 #ifdef ZPAQ_A64_UNCACHED
   return Presence::cold;

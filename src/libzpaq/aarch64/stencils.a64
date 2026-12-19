@@ -747,3 +747,31 @@ add w9, w3, w9, lsl #1
 cmp w9, #16
 :pairNext
 cmp w28, #256
+
+// lazy2, x1 ring, x13 output, w14 position, w4 source, w12 destination.
+:lazyMatch
+ldr q0, [x1, w4, uxtw]
+str q0, [x1, w12, uxtw]
+str q0, [x13, w14, uxtw]
+
+// With d bits in c, output byte k is (in[k]<<d)|(in[k-1]>>(8-d)).
+// Insert the incoming c in lane zero and carry the last high bits to w6.
+:lazyLiterals
+ldr q0, [x17], #16
+sub w4, w7, #8
+dup v1.16b, w7
+dup v2.16b, w4
+movi v3.16b, #0
+mov v3.b[15], w6
+ushl v1.16b, v0.16b, v1.16b
+ushl v2.16b, v0.16b, v2.16b
+umov w6, v2.b[15]
+ext v3.16b, v3.16b, v2.16b, #15
+orr v0.16b, v1.16b, v3.16b
+str q0, [x1, w12, uxtw]
+str q0, [x13, w14, uxtw]
+
+:lazyTiny
+ldr s0, [x1, w4, uxtw]
+str s0, [x1, w12, uxtw]
+str s0, [x13, w14, uxtw]

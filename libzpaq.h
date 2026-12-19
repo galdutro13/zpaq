@@ -1100,7 +1100,7 @@ private:
   template<RunMode mode> int interpret();
   int execute();  // interpret 1 instruction, return 0 after HALT, else 1
   void bindVm(int passes);
-  void scheduleVm(size_t symbols, bool shared);
+  void scheduleVm(size_t symbols, bool shared, size_t suggested=0);
   template<bool batch>
   void enterCode(U32 input, const U8* next, U32 more, U32* read, U32* left);
   void run0(U32 input);  // default run() if not JIT
@@ -1264,7 +1264,8 @@ private:
   bool forwardStored(ZPAQL& output);
   void runBatch(ZPAQL& output, U32 count);
   size_t estimateSymbols(int n, bool atHeader);
-  void offerPost(ZPAQL&, size_t);
+  size_t originalSizeHint();
+  void offerPost(ZPAQL&, size_t, size_t);
   U32 low, high;     // range
   U32 curr;          // last 4 bytes of archive or remaining bytes in subblock
   U32 rpos, wpos;    // read, write position in buf

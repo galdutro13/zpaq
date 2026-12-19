@@ -3,6 +3,7 @@
 #include "options.hpp"
 #include "cache.hpp"
 #include "ssa.hpp"
+#include "lazy.hpp"
 #include <algorithm>
 #include <system_error>
 
@@ -408,7 +409,14 @@ inline Image compileVm(Program code, unsigned mb, unsigned hb, FlowFailure* why 
     const bool batch = target.entry == EntryKind::batch;
     Image result = bindCode(
         {target, code, {}},
-        [&](int&) { return buildVm(FlowGraph(code), mb, hb, passes, vmRegisters, batch); }, report);
+        [&](int&) {
+#ifndef ZPAQ_A64_NO_LAZY
+          if (batch && passes == -2 && LazyCompiler::matches(code) && hb <= 32)
+            return LazyCompiler(mb).compile();
+#endif
+          return buildVm(FlowGraph(code), mb, hb, passes, vmRegisters, batch);
+        },
+        report);
     if (result) return result;
     failure.issue = FlowIssue::publication;
   } catch (FlowFailure issue) {

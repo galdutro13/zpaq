@@ -1730,6 +1730,11 @@ void ZPAQL::bindVm(int passes) {
   rcode_size=image ? image.bytes : -1;
 #ifdef ZPAQ_A64_TRACE
   const bool post=header[6]==0;
+#if !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY)
+  if (post && image && passes==-2 &&
+      a64::LazyCompiler::matches({&header[hbegin],size_t(hend-hbegin)}))
+    std::fprintf(stderr,"@@lazy2 %d %d %zu\n",image.bytes,int(image.hit),m.size());
+#endif
   std::fprintf(stderr,"@@cache %c %s %llu %llu %llu\n",post?'P':'H',
                a64::describe(lookup.reason),lookup.wait,lookup.build,lookup.install);
   if (!image) std::fprintf(stderr,"@@declined %c %s %u\n",post?'P':'H',
@@ -1743,20 +1748,34 @@ void ZPAQL::bindVm(int passes) {
 #if ZPAQ_A64_POLICY == 3
 // The caller only offers work at a materialized boundary. The public
 // predictor and VM can still be used without a stream-size estimate.
-void ZPAQL::scheduleVm(size_t symbols, bool shared) {
+void ZPAQL::scheduleVm(size_t symbols, bool shared, [[maybe_unused]] size_t suggested) {
   using namespace a64::policy;
   if (rcode || rcode_size==-1 || hend<=hbegin || hbegin<0 || hend>header.isize()) return;
   const bool post=header[6]==0;
   const auto unit=post ? Unit::post : Unit::context;
   const a64::Program code{&header[hbegin],size_t(hend-hbegin)};
-  const auto left=post ? forecast(unit,code,symbols) : a64::Word(std::min<size_t>(symbols,limit));
+  auto left=post ? forecast(unit,code,symbols) : a64::Word(std::min<size_t>(symbols,limit));
   auto state=[&](int passes) {
     auto target=a64::vmTarget(std::countr_zero(m.size()),std::countr_zero(h.size()),post,passes);
     auto p=availability({target,code,{}});
     return shared && p==a64::Presence::cold ? a64::Presence::warm : p;
   };
   const auto direct=state(-1), opt=state(a64::vmPasses);
-  const auto choice=choose(left,estimate(unit,0,a64::Word(code.size())),direct,opt);
+  auto costs=estimate(unit,0,a64::Word(code.size()));
+#if !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY)
+  if (post && a64::vmPasses==-2 && a64::LazyCompiler::matches(code)) {
+    // The exact template skips general graph and SSA construction.
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
+    // The native library makes deferred interpretation cheaper.
+    costs.direct.saving=32;
+    costs.optimized={2000,33};
+#else
+    costs.optimized={2000,80};
+#endif
+    left=lazyWork(left,suggested);
+  }
+#endif
+  const auto choice=choose(left,costs,direct,opt);
 #ifdef ZPAQ_A64_TRACE
   a64::policy::trace(unit,symbols,left,direct,opt,choice);
 #endif

@@ -217,6 +217,22 @@ int ZPAQL::interpret() {
   auto reload=[]() {};
 #endif
   auto fault=[&]() {commit(); err(); reload();};
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_JOIN)
+  // Fold adjacent operations only on their fall-through path. Dispatch
+  // from another entry (even an operand) must still start at the exact PC.
+  // Never read beyond the declared program while looking ahead.
+  auto compareAndJump=[&](U8 comparison) {
+    if (pc+1>=hend || header[pc]!=comparison) return;
+    const U32 n=header[pc+1];
+    f=comparison==223 ? a==n : a>n;
+    pc+=2;
+    if (pc+1<hend && header[pc]==47) {  // JF N
+      const int offset=static_cast<signed char>(header[pc+1]);
+      pc+=2;
+      if (!f) pc+=offset;
+    }
+  };
+#endif
   for (;;) {
     switch(header[pc++]) {
       case 0: fault(); break; // ERROR
@@ -224,7 +240,11 @@ int ZPAQL::interpret() {
       case 2: --a; break; // A--
       case 3: a = ~a; break; // A!
       case 4: a = 0; break; // A=0
-      case 7: a = r[header[pc++]]; break; // A=R N
+      case 7: a = r[header[pc++]]; // A=R N
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_JOIN)
+        if constexpr (mode!=RunMode::singleStep) compareAndJump(223);
+#endif
+        break;
       case 8: swap(b); break; // B<>A
       case 9: ++b; break; // B++
       case 10: --b; break; // B--
@@ -268,10 +288,36 @@ int ZPAQL::interpret() {
       case 63: pc+=((header[pc]+128)&255)-127; break; // JMP N
       case 64: break; // A=A
       case 65: a = b; break; // A=B
-      case 66: a = c; break; // A=C
-      case 67: a = d; break; // A=D
+      case 66: a = c; // A=C
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_JOIN)
+        if constexpr (mode!=RunMode::singleStep) {
+          if (pc+2<hend && header[pc]==215 && header[pc+2]==80) {  // A>>= N, C=A
+            a>>=header[pc+1]&31;
+            c=a;
+            pc+=3;
+          }
+        }
+#endif
+        break;
+      case 67: a = d; // A=D
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_JOIN)
+        if constexpr (mode!=RunMode::singleStep) compareAndJump(239);
+#endif
+        break;
       case 68: a = m(b); break; // A=*B
-      case 69: a = m(c); break; // A=*C
+      case 69: a = m(c); // A=*C
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_JOIN)
+        if constexpr (mode!=RunMode::singleStep) {
+          // *B=A, C++, B++. Preserve byte truncation and aliasing.
+          if (pc+2<hend && header[pc]==96 && header[pc+1]==17 && header[pc+2]==9) {
+            m(b)=U8(a);
+            ++c;
+            ++b;
+            pc+=3;
+          }
+        }
+#endif
+        break;
       case 70: a = h(d); break; // A=*D
       case 71: a = header[pc++]; break; // A= N
       case 72: b = a; break; // B=A
