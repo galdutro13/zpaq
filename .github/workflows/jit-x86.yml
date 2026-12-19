@@ -1,0 +1,43 @@
+name: Compare x86-64 JIT and interpreter
+on:
+  push:
+    branches: [codex/benchmark-jit-x86-291bc0c]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build both versions from the same sources
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = X64
+          test "$(uname -m)" = x86_64
+          mkdir results
+          { git rev-parse HEAD; uname -m; lscpu; clang++ --version; } | tee results/host.txt
+          for mode in jit nojit; do
+            flags=()
+            if [ "$mode" = nojit ]; then flags+=(-DNOJIT); fi
+            make -j3 CXX=clang++ BUILD="build/$mode" LIB="$mode.a" CPPFLAGS="${flags[*]}" "$mode.a"
+            clang++ -O3 -march=native -std=c++23 -Dunix "${flags[@]}" -I. -Isrc -pthread tests/benchmarks/jit/probe.cpp "$mode.a" -o "$mode"
+            file "$mode" | tee -a results/host.txt
+            nm -C "$mode" > "$mode.symbols"
+          done
+          for fn in 'ZPAQL::assemble()' 'Predictor::assemble_p()'; do
+            grep -F "$fn" jit.symbols | tee -a results/host.txt
+            if grep -F "$fn" nojit.symbols; then exit 1; fi
+          done
+      - name: Time and verify levels zero through five
+        run: |
+          set -euo pipefail
+          python3 tests/benchmarks/jit/compare.py | tee results/output.txt
+          sed -n '/^|/p' results/output.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: x86-jit-benchmark
+          path: results/
