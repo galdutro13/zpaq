@@ -175,3 +175,30 @@ saving per symbol and expected net saving. The independent `@@bind` rows
 include measured cost. For a non-default synthetic validation set, specify
 both `--seed` and `--nbytes` to `campaign.py`. The analysis regenerates
 and checks each such input. The main comparison still requires seed 715.
+
+### Historical and transform checks
+
+After building the four release variants, run from the repository root with
+the same `t` and `w` as above. Use new output directories on each run.
+
+```sh
+python3 "$t/wire.py" "$w/bin" "$w/wire" B C D
+python3 "$t/lz.py" "$w/bin" "$w/lz" B C D --steps --extended
+```
+
+The wire check compiles its own reader with the unmodified header and source
+from 9ab539f. It verifies checksums, the bytes of generated single-segment
+blocks, the journal tables, dates, permissions and fragment boundaries. It
+compares each new archive with A before reusing the historical decode of
+the identical bytes. The [ZPAQ 2.06 specification](https://mattmahoney.net/dc/zpaq206.pdf)
+uses inconsistent wording for unmodeled frame lengths. Section 4 assembles
+each length by multiplying the current value by 256 before adding the next
+byte. Both versions implement that algorithm, most significant byte first.
+The test includes asymmetric lengths, empty payloads and frame boundaries.
+
+The LZ77 check starts with 171 original input/method combinations. The
+extended set adds 288 cases including ties, long matches, suffix and hash
+methods, BWT and E8E9. `--steps` builds a separate instrumented transform
+using the same variant definitions. It checks the complete search trace
+and transformed output against A at different read sizes. None of those
+instrumented objects are linked into the timed executables.
