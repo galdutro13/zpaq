@@ -212,6 +212,11 @@ class Assembler {
   void stackPointer(XReg d) { emit(0x910003e0 | d.id()); }
   void mov(WReg d, WReg n) { emit(rr(0x2a000000, d, wzr, n)); }
   void movz(WReg d, Imm16 v) { emit(0x52800000 | v.get() << 5 | d.id()); }
+  // Five 32-bit spill slots. The stack stays 16-byte aligned at all times.
+  void openSpills() { emit(0xd10083ff); }
+  void closeSpills() { emit(0x910083ff); }
+  void storeSpill(WReg x, Word slot) { emit(0xb90003e0 | field<0, 4, 10>(slot) | x.id()); }
+  void loadSpill(WReg x, Word slot) { emit(0xb94003e0 | field<0, 4, 10>(slot) | x.id()); }
   void movkHigh(WReg d, Imm16 v) { emit(0x72a00000 | v.get() << 5 | d.id()); }
   void add(WReg d, WReg n, Imm12 v) {
     check(d != wzr);

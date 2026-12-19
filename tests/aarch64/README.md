@@ -77,3 +77,26 @@ runs for diagnosis. Repeat the entire affected comparison in a new directory.
 For exploratory work, use `--scope`, `--ops`, `--kinds`, `--levels` and
 `--nbytes`. Omit `--main` when summarizing subsets. Reduced repetition
 counts are for triage only. They cannot establish the performance target.
+
+### SSA experiments
+
+`ssa.cpp` includes a mid-run entry regression, all six repeated swaps,
+live flags, alternative jump entries, continuations, all individual passes,
+each pass disabled, and combinations under register pressure. For the
+diagnostic VM and COMP crossover, after `make CXX=clang++ jit-a64` run
+
+```sh
+out=build/jit-a64/local/j1-n1
+clang++ -I. -Isrc -Dunix -DNOJIT -DZPAQ_JIT_A64 -DZPAQ_NATIVE_A64 \
+  -O3 -march=native -std=c++23 -pthread -fno-access-control \
+  tests/aarch64/ssa_bench.cpp "$out/libzpaq.a" -o "$out/ssa_bench"
+"$out/ssa_bench" > "$out/ssa.csv"
+python3 tests/aarch64/ssa_summary.py "$out/ssa.csv" > "$out/ssa_summary.csv"
+```
+
+The mask columns describe the active passes. Negative one is the direct
+graph emitter. VM time refers to input symbols. COMP time includes
+prediction, training and HCOMP per bit. Both sides receive equal bit
+streams with separate adaptive state, continuing between pairs. Role order
+alternates. The first round of each series warms up. Neither the diagnostic
+time nor a ratio of the separate medians decides whole-operation speedup.

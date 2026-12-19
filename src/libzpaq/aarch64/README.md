@@ -123,3 +123,32 @@ For the isolated experiments, select one of `ZPAQ_A64_MIX_SCALAR`,
 `ZPAQ_A64_MIX_OVERLAP` requests the overlapping tail in fixed modes.
 `ZPAQ_A64_MIX_CSSC` requests the optional scalar instructions and
 `ZPAQ_A64_NO_CSSC` tests the runtime path for a system without them.
+
+## SSA lowering
+
+`ssa.hpp` represents each block's five incoming registers as parameters.
+Predecessor edges supply their outgoing SSA names. A worklist widens the
+known constants and possible one bits at joins. Liveness starts from
+observable effects, including all registers at HALT, ERROR and OUT. Reads
+of M, H and R never move across writes. Addresses use only facts proved
+for *every* incoming path. The branch pass requires a single local producer
+of F, sole use by the adjacent branch and no outgoing use on either path.
+
+A per-block linear scan ties read-modify-write operands, coalesces a dying
+copy source and emits parallel moves to agree on the state at edges.
+`lower.inc` restores the stack before any edge. Its parallel moves and
+spill transfers preserve NZCV. The five register budget normally needs
+no stack. Smaller budgets use one stable slot per logical register.
+Runs only combine adjacent increments or adjacent decrements in the same
+block. Even an incoming edge from an overlapping instruction ends a run.
+The fallthrough successor belongs to the final source instruction.
+
+`ZPAQ_A64_VM_PASSES=-1` selects the direct graph compiler. A nonnegative
+mask forces SSA. The bits select constants (1), proved address masks (2),
+dead definitions (4), copy coalescing (8), CMP and conditional branch (16),
+direct loads (32) and runs (64). `ZPAQ_A64_VM_REGISTERS=1..5` varies pressure.
+All policies use direct generation beyond 8192 reachable instructions or
+when SSA exceeds the image size limit. The default `-2` avoids SSA analysis
+below 32 instructions. It selects SSA for multiple branch fusions, long runs
+or substantial context programs. The small LZ77 program with a single
+fusion keeps the direct emitter.

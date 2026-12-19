@@ -65,6 +65,8 @@ static void invalid() {
   reject(capacity, [] { Assembler(1).reserve(1, 2); });
   reject(capacity, [] { Assembler(1).reserve(1, 1, 2); });
   reject(operand, [] { WReg(18); });
+  reject(operand, [] { Assembler().storeSpill(WReg(4), 5); });
+  reject(operand, [] { Assembler().loadSpill(WReg(5), ~Word(0)); });
   reject(operand, [] { XReg(18); });
   reject(operand, [] { WReg(31); });
   reject(operand, [] { XReg(32); });
@@ -186,6 +188,16 @@ static Words generate(std::vector<std::string>& lines) {
   a.bind(end);
   a.ret();
   line("2: ret");
+  a.openSpills();
+  line("sub sp, sp, #32");
+  for (Word s = 0; s < 5; ++s) {
+    a.storeSpill(WReg(17), s);
+    line("str w17, [sp, #" + to_string(4 * s) + "]");
+    a.loadSpill(WReg(4), s);
+    line("ldr w4, [sp, #" + to_string(4 * s) + "]");
+  }
+  a.closeSpills();
+  line("add sp, sp, #32");
   for (const auto& [cond, name] : std::vector<std::pair<Cond, std::string>>{{Cond::eq, "eq"},
                                                                             {Cond::ne, "ne"},
                                                                             {Cond::lo, "lo"},

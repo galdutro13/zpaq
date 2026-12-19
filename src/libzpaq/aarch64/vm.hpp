@@ -1,7 +1,7 @@
 // Direct translation of the ZPAQL instruction set. Integer state is modulo 2^32.
 #pragma once
 #include "runtime.hpp"
-#include "flow.hpp"
+#include "ssa.hpp"
 #include <algorithm>
 #include <system_error>
 
@@ -22,18 +22,28 @@ inline constexpr size_t directLimit = 4096;
 // Results and buffered output are committed at HALT and before every host call.
 class VmCompiler : private Assembler {
   static constexpr XReg frame{0}, m{1}, h{2}, r{3}, output{13};
-  static constexpr WReg a{4}, bReg{5}, c{6}, d{7}, f{8}, value{9}, index{10}, temp{11}, factor{12},
-      pos{14}, limit{15};
+  WReg a{4}, bReg{5}, c{6}, d{7}, f{8}, index{10};
+  static constexpr WReg value{9}, temp{11}, factor{12}, pos{14}, limit{15};
+  Word unmasked = 0;
   const unsigned mb, hb;
   bool hasOutput = false;
 
-  static WReg reg(Word operand) {
+  WReg& alias(Word name) {
+    check(name < 5, Rejection::program);
+    return name == 0 ? a : name == 1 ? bReg : name == 2 ? c : name == 3 ? d : f;
+  }
+  WReg reg(Word operand) {
     check(operand < 4, Rejection::program);
-    return WReg(operand + 4);
+    return alias(operand);
   }
   void address(Word operand) {
     check(operand >= 4 && operand <= 6, Rejection::program);
-    lowBits(index, reg(operand - 3), operand == 6 ? hb : mb);
+    if (unmasked & ssa::bit(operand - 3)) {
+      index = reg(operand - 3);
+    } else {
+      index = WReg(10);
+      lowBits(index, reg(operand - 3), operand == 6 ? hb : mb);
+    }
   }
   WReg read(Word operand, Word literal = 0) {
     if (operand < 4) return reg(operand);
@@ -215,6 +225,7 @@ class VmCompiler : private Assembler {
   }
 
  public:
+#include "lower.inc"
   VmCompiler(unsigned memoryBits, unsigned hashBits) : mb(memoryBits), hb(hashBits) {}
   // Earlier linear compiler retained solely for differential tests and timing.
   Words direct(Program program) {
@@ -314,11 +325,47 @@ class VmCompiler : private Assembler {
   Words compile(Program code) { return compile(FlowGraph(code)); }
 };
 
+// The graph emitter is always available. A failed optimization is retried
+// before publication, with no input consumed and no VM state changed.
+inline Words buildVm(const FlowGraph& graph, unsigned mb, unsigned hb, int passes,
+                     unsigned registers = 5) {
+  constexpr size_t ssaLimit = 8192;
+  const bool automatic = passes == -2;
+  if (passes != -1 && graph.order.size() <= ssaLimit && (!automatic || graph.order.size() >= 32)) {
+    try {
+      const ssa::Plan plan(graph, {automatic ? Word(ssa::all) : Word(passes), registers});
+      // Require several removable branches, runs or known index masks.
+      // An isolated CMP+JT/JF was slower on short LZ bytecode.
+      if (!automatic || plan.stats.fused >= 3 || plan.stats.grouped >= 8 ||
+          (!graph.outputs && graph.order.size() >= 48))
+        return VmCompiler(mb, hb).compile(plan);
+    } catch (Rejection why) {
+      if (why != Rejection::capacity) throw;
+    }
+  }
+  return VmCompiler(mb, hb).compile(graph);
+}
+inline Words buildVm(Program code, unsigned mb, unsigned hb) {
+  FlowGraph graph(code);
+#ifdef ZPAQ_A64_VM_PASSES
+  constexpr int passes = ZPAQ_A64_VM_PASSES;
+#else
+  constexpr int passes = -2;
+#endif
+#ifdef ZPAQ_A64_VM_REGISTERS
+  constexpr unsigned registers = ZPAQ_A64_VM_REGISTERS;
+#else
+  constexpr unsigned registers = 5;
+#endif
+  static_assert(passes >= -2 && passes <= int(ssa::all) && registers >= 1 && registers <= 5);
+  return buildVm(graph, mb, hb, passes, registers);
+}
+
 inline Image compileVm(Program code, unsigned mb, unsigned hb,
                        FlowFailure* why = nullptr) noexcept {
   FlowFailure failure;
   try {
-    auto words = VmCompiler(mb, hb).compile(code);
+    auto words = buildVm(code, mb, hb);
     Image result = arena().publish(words);
     if (result) return result;
     failure.issue = FlowIssue::publication;
