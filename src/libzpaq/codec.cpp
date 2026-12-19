@@ -9,6 +9,7 @@
 #endif
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/comp.hpp"
+#include "aarch64/policy.hpp"
 #ifndef ZPAQ_A64_FUSION
 #define ZPAQ_A64_FUSION 3
 #endif
@@ -23,8 +24,29 @@ namespace libzpaq {
 
 // The predictor alone is also a public entry point. Only the codec defers
 // binding for short streams when both HCOMP and COMP have little work.
-void Predictor::initForCodec() {
+void Predictor::initForCodec([[maybe_unused]] unsigned direction) {
   init();
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+  if (direction && isModeled() && pcode_size==0) {
+    // A raw Encoder or Decoder might not know the stream length. Observe a
+    // complete prefix before inferring a comparable amount of future work.
+    using namespace a64::policy;
+    const auto unit=direction==a64::encodeByte ? Unit::encode : Unit::decode;
+    if (!schedule(unit,z.header[6],z.hend-z.hbegin)) {
+#ifdef ZPAQ_A64_TRACE
+      std::fprintf(stderr,"@@fixed %c %u %d\n",direction==a64::encodeByte?'E':'D',
+                   unsigned(z.header[6]),z.hend-z.hbegin);
+#endif
+      return;
+    }
+    auto cold=a64::Presence::cold;
+    auto plan=choose(0,estimate(unit,z.header[6],z.hend-z.hbegin),cold,cold);
+    auto wait=plan.threshold==never ? never : 2*plan.threshold;
+    pcode_size=delay(wait,8);
+    z.rcode_size=delay(wait);
+    return;
+  }
+#endif
 #if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE)
   if (pcode_size==0 && z.rcode_size < -1 && z.header[6]<=2)
     pcode_size=-1-(1<<17);  // 16 KiB of complete input symbols.
@@ -35,7 +57,7 @@ void Predictor::initForCodec() {
 // Only at a byte boundary. Larger images are optional. A rejected extension
 // leaves the existing bit loop available, including after cache saturation.
 bool Predictor::bindByte(unsigned direction) {
-  if (pcode_size<0 || (pcode_size&a64::noExtension)) return false;
+  if (pcode_size<0 || (pcode_size&(a64::noExtension|a64::compact))) return false;
   if (pcode && (pcode_size&direction)) return true;
   a64::ModelOptions options;
 #ifdef ZPAQ_A64_EAGER
@@ -76,6 +98,80 @@ bool Predictor::bindByte(unsigned direction) {
   return false;
 }
 
+#if ZPAQ_A64_POLICY == 3
+// This is called once per available span, never from predict() or update().
+void Predictor::offer(unsigned direction, size_t symbols, bool eligible) {
+  using namespace a64::policy;
+  if (!symbols || !isModeled() || c8!=1 || hmap4!=1 || pcode_size==0 || pcode_size==-1 ||
+      pcode_size==stay || (pcode && !(pcode_size&a64::compact))) return;
+  const auto unit=direction==a64::encodeByte ? Unit::encode : Unit::decode;
+  const auto model=a64::ModelBytes{&z.header[6],size_t(z.cend-6)};
+  const auto left=forecast(unit,{&z.header[6],size_t(z.hend-6)},symbols);
+  const auto plain=availability({a64::modelTarget({}),{},model});
+  a64::ModelOptions opt;
+#ifdef ZPAQ_A64_EAGER
+  opt.fusion=a64::encodeByte|a64::decodeByte;
+#else
+  opt.fusion=direction;
+#endif
+  if (opt.fusion&a64::encodeByte) opt.early=ZPAQ_A64_EARLY;
+  const auto tuned=eligible && (direction&ZPAQ_A64_FUSION)
+      ? availability({a64::modelTarget(opt),{},model}) : a64::Presence::full;
+  auto price=estimate(unit,z.header[6],z.hend-z.hbegin);
+  if (pcode) { // Compare an upgrade against the existing compact image.
+    price.optimized.saving-=price.direct.saving;
+    price.direct.saving=0;
+  }
+  const auto choice=choose(left,price,plain,tuned);
+#ifdef ZPAQ_A64_TRACE
+  a64::policy::trace(unit,symbols,left,plain,tuned,choice);
+#endif
+  if (choice.tier==Tier::interpreted) {
+    if (!pcode && plain==a64::Presence::full && tuned==a64::Presence::full)
+      pcode_size=stay;
+    return;
+  }
+  if (choice.tier==Tier::direct) {
+    bindPredictor();
+    if (pcode) pcode_size|=a64::compact;
+  }
+  else if (pcode) pcode_size&=~a64::compact;
+  else pcode_size=0;  // bindByte checks the exact live buffer on first use.
+  if (pcode_size>=0 && z.rcode_size < -1)
+    z.scheduleVm(left,true);
+}
+
+void Decoder::offerPost(ZPAQL& output, size_t left) {
+  if (left>=128 && output.rcode_size < -1 && output.rcode_size!=a64::policy::stay)
+    output.scheduleVm(left,pr.isModeled() && pr.pcode_size>=0);
+}
+
+// Lookahead is a scheduling estimate, never a decoding or read limit.
+size_t Decoder::estimateSymbols(int n, bool atHeader) {
+  size_t nbytes=wpos-rpos;
+  if (in && typeid(*in)==typeid(StringBuffer))
+    nbytes+=static_cast<StringBuffer*>(in)->remaining();
+  // An archive comment can begin with the original length. Use it only
+  // when the terminated comment is still inside this refill. An untrusted
+  // hint controls neither the decoder nor the number of bytes read.
+  if (atHeader && rpos>=4 && !buf[rpos-1] && !buf[rpos-2]) {
+    U32 i=rpos-2;
+    while (i && rpos-i<128 && buf[i-1]) --i;
+    if (i && !buf[i-1]) {
+      size_t suggested=0;
+      while (i<rpos-2 && buf[i]>='0' && buf[i]<='9' && suggested<a64::policy::limit)
+        suggested=suggested*10+unsigned(buf[i++]-'0');
+      if (suggested && (i==rpos-2 || buf[i]==' ')) {
+        const bool possibleLz=pr.z.header[6]==2 && pr.z.hend-pr.z.hbegin>24;
+        const size_t bound=std::min<size_t>(nbytes,a64::policy::limit)*(possibleLz?4:24);
+        nbytes=std::min(suggested,bound);
+      }
+    }
+  }
+  return n<0 ? nbytes : std::min(nbytes,size_t(n));
+}
+#endif
+
 // Recreate the state visible during the final HCOMP callback, including
 // the prefix before the eighth bit. Exceptions leave the same partial state.
 void Predictor::finishByte(int c) {
@@ -95,7 +191,7 @@ Decoder::Decoder(ZPAQL& z):
 }
 
 void Decoder::init() {
-  pr.initForCodec();
+  pr.initForCodec(2);  // decoder
   if (pr.isModeled()) low=1, high=0xFFFFFFFF, curr=0;
   else low=high=curr=0;
 }
@@ -198,14 +294,14 @@ static void runProgram(ZPAQL& z, int c) {
 }
 
 #if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
-static constexpr int pcompThreshold=1<<14;
+static constexpr int pcompThreshold=a64::postWarmup;
 #endif
 
 // Consume only the buffered part of this frame. The scalar path handles
 // frame headers, refills, and the exact EOF protocol.
 bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
   assert(!pr.isModeled());
-#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P) && ZPAQ_A64_POLICY != 3
   // A frame already supplies a lower bound on work if completely consumed.
   // The size is only a dispatch hint. It never authorizes a read or write.
   if (program && output.rcode_size < -1 && curr>=pcompThreshold)
@@ -451,18 +547,32 @@ bool Decompresser::decompress(int n) {
   assert(decode_state!=SKIP);
 
   // Initialize models to start decompressing block
-  if (decode_state==FIRSTSEG) {
+  const bool first=decode_state==FIRSTSEG;
+  if (first) {
     dec.init();
     assert(z.header.size()>5);
     pp.init(z.header[4], z.header[5]);
     decode_state=SEG;
   }
 
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+  if ((dec.pr.pcode_size < -1 || (dec.pr.pcode && (dec.pr.pcode_size&a64::compact))) &&
+      dec.pr.isModeled() && (n<0 || n>=128))
+    dec.pr.offer(a64::decodeByte,dec.estimateSymbols(n,first),true);
+#endif
+
   // Decompress and load PCOMP into postprocessor
   // The two ready states are 1 (pass through) and 5 (PCOMP loaded).
   while ((pp.getState()&3)!=1)
     pp.write(dec.decompress());
 
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+  if (pp.getState()!=PASS_THROUGH && (n<0 || n>=128)) {
+    const size_t left=dec.pr.isModeled() ? dec.estimateSymbols(n,false)
+        : n<0 ? dec.curr : std::min(dec.curr,U32(n));
+    dec.offerPost(pp.z,left);
+  }
+#endif
   if (!dec.pr.isModeled()) {
     if (dec.copyUnmodeled(pp.z, n, pp.getState()!=PASS_THROUGH)) return true;
     state=SEGEND;
@@ -541,7 +651,7 @@ void decompress(Reader* in, Writer* out) {
 void Encoder::init() {
   low=1;
   high=0xFFFFFFFF;
-  pr.initForCodec();
+  pr.initForCodec(1);  // encoder
   if (!pr.isModeled()) low=0, buf.resize(1<<16);
 }
 

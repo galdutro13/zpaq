@@ -156,3 +156,22 @@ with `ZPAQ_A64_VM_REGISTERS=1` and `ZPAQ_A64_VM_PASSES=127` to test the
 spill path. `trace.py` records actual PCOMP entries separately from logical
 input symbols, staged bytes and direct transfers. Multiple output flushes
 from a single symbol can require more than one native entry.
+
+### Adaptive dispatch
+
+The default tests run `policy.cpp` with a fresh cache and then a full
+arena. The observer tests all nine pairs of tiers, including a switch at
+the final boundary. It checks the model state, VM memory, arithmetic
+interval, cursor and pending output. Compile a separate library and
+observer with `ZPAQ_A64_DENY` to run `a64-policy denied`. The same
+observer can verify fixed policies compiled with `ZPAQ_A64_POLICY` set
+to 0, 1, 2 or 4. Rebuild in separate directories when changing defines.
+
+In a trace build each `@@tier` row reports HCOMP, PCOMP, encode or decode
+(H, P, E, D), visible symbols, estimated remaining symbols, cache states
+for direct and optimized paths (cold, warm, hit, full as 0 through 3),
+tier (0 through 2), minimum profitable count, setup nanoseconds, expected
+saving per symbol and expected net saving. The independent `@@bind` rows
+include measured cost. For a non-default synthetic validation set, specify
+both `--seed` and `--nbytes` to `campaign.py`. The analysis regenerates
+and checks each such input. The main comparison still requires seed 715.

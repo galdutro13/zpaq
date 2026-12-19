@@ -1,5 +1,8 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/jit.h"
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/options.hpp"
+#endif
 
 namespace libzpaq {
 
@@ -164,6 +167,9 @@ void ZPAQL::init(int hbits, int mbits) {
 #ifdef ZPAQ_JIT_A64
   // A caller can replace the header and reinitialize with different array sizes.
   allocx(rcode, rcode_size, 0);
+#if ZPAQ_A64_POLICY == 0
+  rcode_size=-1;
+#endif
 #endif
   h.resize(1, hbits);
   m.resize(1, mbits);

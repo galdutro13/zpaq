@@ -2,6 +2,10 @@
 #include "libzpaq/transforms.h"
 #include "third_party/divsufsort/divsufsort.h"
 #include <bit>
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/options.hpp"
+#include <typeinfo>
+#endif
 
 namespace libzpaq {
 
@@ -99,9 +103,25 @@ public:
     return c;
   }
 
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+  size_t projected(size_t ready) const {
+    const size_t buffered=wpos-rpos;
+    if (level==3) return ready+buffered+(n+5-i);
+    // Extrapolate the observed LZ output rate. No extra call to fill().
+    return ready+buffered+(i && i<n ? ready*(n-i)/i : 0);
+  }
+#endif
   // Read up to p[0..n-1] and return bytes read.
   int read(char* p, int n) override;
 };
+
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+size_t projectedSymbols(const Reader& in, size_t ready) {
+  if (typeid(in)==typeid(LZBuffer))
+    return static_cast<const LZBuffer&>(in).projected(ready);
+  return ready;
+}
+#endif
 
 // LZ/BWT preprocessor for levels 1..3 compression and e8e9 filter.
 // Level 1 uses variable length LZ77 codes like in the lazy compressor:

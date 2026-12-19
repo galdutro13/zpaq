@@ -1,5 +1,6 @@
 // Direct translation of the ZPAQL instruction set. Integer state is modulo 2^32.
 #pragma once
+#include "options.hpp"
 #include "cache.hpp"
 #include "ssa.hpp"
 #include <algorithm>
@@ -387,24 +388,27 @@ inline constexpr unsigned vmRegisters = ZPAQ_A64_VM_REGISTERS;
 inline constexpr unsigned vmRegisters = 5;
 #endif
 static_assert(vmPasses >= -2 && vmPasses <= int(ssa::all) && vmRegisters >= 1 && vmRegisters <= 5);
+inline Target vmTarget(unsigned mb, unsigned hb, bool post, int passes = vmPasses) noexcept {
+#ifdef ZPAQ_A64_NO_BATCH
+  constexpr bool batch = false;
+#else
+  const bool batch = post;
+#endif
+  const auto kind = batch ? EntryKind::batch : post ? EntryKind::postprocessor : EntryKind::context;
+  Target target{kind, mb, hb, Word(passes), vmRegisters};
+  if (batch) target.abi = 2;
+  return target;
+}
 inline Image compileVm(Program code, unsigned mb, unsigned hb, FlowFailure* why = nullptr,
-                       bool post = false, CacheReport* report = nullptr) noexcept {
+                       bool post = false, CacheReport* report = nullptr,
+                       int passes = vmPasses) noexcept {
   FlowFailure failure;
   try {
-#ifdef ZPAQ_A64_NO_BATCH
-    constexpr bool batch = false;
-#else
-    const bool batch = post;
-#endif
-    const auto kind = batch  ? EntryKind::batch
-                      : post ? EntryKind::postprocessor
-                             : EntryKind::context;
-    Target target{kind, mb, hb, Word(vmPasses), vmRegisters};
-    if (batch) target.abi = 2;
+    auto target = vmTarget(mb, hb, post, passes);
+    const bool batch = target.entry == EntryKind::batch;
     Image result = bindCode(
         {target, code, {}},
-        [&](int&) { return buildVm(FlowGraph(code), mb, hb, vmPasses, vmRegisters, batch); },
-        report);
+        [&](int&) { return buildVm(FlowGraph(code), mb, hb, passes, vmRegisters, batch); }, report);
     if (result) return result;
     failure.issue = FlowIssue::publication;
   } catch (FlowFailure issue) {

@@ -2,6 +2,7 @@
 #include "libzpaq/jit.h"
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/model.hpp"
+#include "aarch64/options.hpp"
 #endif
 #include <array>
 #include <type_traits>
@@ -314,6 +315,9 @@ void Predictor::init() {
   allocx(pcode, pcode_size, 0);
 
 #ifdef ZPAQ_JIT_A64
+#if ZPAQ_A64_POLICY == 0
+  pcode_size=-1;
+#endif
   // Check native index widths before the interpreter allocates model tables.
   // The library's original header checks and errors remain authoritative.
   if (isModeled() && (z.cend<8 || z.cend>z.header.isize() ||

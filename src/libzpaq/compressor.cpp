@@ -1,7 +1,11 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include <span>
-#ifdef ZPAQ_NATIVE_A64
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/options.hpp"
+#include "libzpaq/transforms.h"
+#endif
+#if defined(ZPAQ_NATIVE_A64) || (defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3)
 #include <algorithm>
 #include <typeinfo>
 #endif
@@ -241,6 +245,18 @@ bool Compressor::compress(int n) {
     if (nr<0 || nr>BUFSIZE || nr>nbuf) error("invalid read size");
     if (nr<=0) return false;
     if (n>=0) n-=nr;
+#if defined(ZPAQ_JIT_A64) && ZPAQ_A64_POLICY == 3
+    if (nr>=128 && (enc.pr.pcode_size < -1 ||
+        (enc.pr.pcode && (enc.pr.pcode_size&a64::compact))) && enc.pr.isModeled()) {
+      size_t available=nr;
+      if (typeid(*in)==typeid(StringBuffer)) {
+        const auto more=static_cast<StringBuffer*>(in)->remaining();
+        available+=n<0 ? more : std::min(more,size_t(n));
+      }
+      else if (n<0) available=projectedSymbols(*in,available);
+      enc.pr.offer(a64::encodeByte,available,enc.out && typeid(*enc.out)==typeid(StringBuffer));
+    }
+#endif
 #ifdef ZPAQ_A64_TRACE
     a64::trace::counts.inputBuffers+=nr;
 #endif

@@ -56,8 +56,8 @@ def audit():
     return dict(time=utc(), power=power(), load=list(os.getloadavg()), other=observed)
 
 
-def make_data(kind, n, ref):
-    r = random.Random(715)
+def make_data(kind, n, ref, seed=715):
+    r = random.Random(seed)
     if kind == "source":
         files = [ref / "Makefile", ref / "libzpaq.h"] + sorted(
             p
@@ -231,7 +231,7 @@ def execute(args, w, dest):
                 "machdep.cpu.brand_string",
             )
         },
-        seed=715,
+        seed=args.seed,
         threads=args.threads,
         scope=args.scope,
         kinds=args.kinds,
@@ -273,7 +273,9 @@ def execute(args, w, dest):
                 exe = "zpaq" if scope == "cli" else "bench"
                 reps = args.repeat or (8 if scope == "cli" else 21)
                 for kind in args.kinds:
-                    data, files = make_data(kind, case_size(scope, kind, args.nbytes), base)
+                    data, files = make_data(
+                        kind, case_size(scope, kind, args.nbytes), base, args.seed
+                    )
                     payload = Path("payload")
                     payload.write_bytes(data)
                     payload.chmod(0o644)
@@ -411,8 +413,11 @@ def main():
     p.add_argument("--repeat", type=int, default=0)
     p.add_argument("--threads", type=int, default=1)
     p.add_argument("--nbytes", type=int, default=0)
+    p.add_argument("--seed", type=int, default=715, help="separate generated-data experiments only")
     p.add_argument("--batch", type=int, default=0)
     args = p.parse_args()
+    if args.seed != 715 and (not args.nbytes or "source" in args.kinds):
+        p.error("other seeds require --nbytes and generated corpora")
     if args.repeat < 0 or args.threads < 1 or args.nbytes < 0:
         p.error("invalid size")
     for seq in (args.series, args.levels, args.kinds, args.scope, args.ops):

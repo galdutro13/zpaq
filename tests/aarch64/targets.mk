@@ -9,7 +9,7 @@ A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/lib
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
 A64_TESTS = reference bytes batch
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
-A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec
+A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec policy
 $(BUILD)/a64-reference: A64_TEST_FLAGS += -DEXPECT_PCOMP
 $(BUILD)/a64-bytes: A64_TEST_FLAGS += -DEXPECT_COMP
 endif
@@ -51,6 +51,7 @@ check-a64-observers: $(A64_CHECKS) check-a64-assembler
 	@set -e; for program in $(A64_CHECKS); do "$$program"; done
 ifneq (,$(filter cache,$(A64_TESTS)))
 	@$(BUILD)/a64-bytes --padded
+	@$(BUILD)/a64-policy full
 	@set -e; for n in 1 4 8; do for d in 0 1; do $(BUILD)/a64-cache workers $$n $$d; done; done
 	@set -e; for limit in entries bytes keys; do $(BUILD)/a64-cache $$limit; done
 endif

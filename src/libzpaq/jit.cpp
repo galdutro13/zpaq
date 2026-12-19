@@ -5,6 +5,7 @@
 #include "aarch64/runtime.inc"
 #include "aarch64/vm.hpp"
 #include "aarch64/comp.hpp"
+#include "aarch64/policy.hpp"
 #ifdef ZPAQ_A64_TRACE
 #include "aarch64/trace.hpp"
 #endif
@@ -1615,6 +1616,29 @@ int Predictor::assemble_p() {
 
 #endif // ifndef NOJIT
 
+#ifdef ZPAQ_JIT_A64
+void Predictor::bindPredictor() {
+#ifdef ZPAQ_A64_TRACE
+  const auto started=a64::trace::Clock::now();
+#endif
+  a64::CacheReport* report=nullptr;
+#ifdef ZPAQ_A64_TRACE
+  a64::CacheReport lookup;
+  report=&lookup;
+#endif
+  const auto image=a64::compileModel({&z.header[6],size_t(z.cend-6)}, {}, report);
+  pcode=image.start;
+  pcode_size=image ? image.update : -1;
+#ifdef ZPAQ_A64_TRACE
+  std::fprintf(stderr,"@@cache C %s %llu %llu %llu\n",a64::describe(lookup.reason),
+               lookup.wait,lookup.build,lookup.install);
+  std::fprintf(stderr,"@@bind C %d %lld\n@@comp %u %d %d %d\n",int(image.hit),
+               a64::trace::elapsed(started),unsigned(z.header[6]),
+               image.bytes,image.update,int(image.hit));
+#endif
+}
+#endif
+
 // Return a prediction of the next bit in range 0..32767
 // Use JIT code starting at pcode[0] if available, or else create it.
 int Predictor::predict() {
@@ -1624,32 +1648,13 @@ int Predictor::predict() {
 #endif
   if (!pcode) [[unlikely]] {
     if (pcode_size < -1) {
-      if (++pcode_size==-1) pcode_size=0;
+      if (pcode_size!=a64::policy::stay && ++pcode_size==-1) pcode_size=0;
 #ifdef ZPAQ_A64_TRACE
       ++a64::trace::counts.deferredC;
 #endif
       return predict0();
     }
-    if (pcode_size==0) {
-#ifdef ZPAQ_A64_TRACE
-      const auto started=a64::trace::Clock::now();
-#endif
-      a64::CacheReport* report=nullptr;
-#ifdef ZPAQ_A64_TRACE
-      a64::CacheReport lookup;
-      report=&lookup;
-#endif
-      const auto image=a64::compileModel({&z.header[6],size_t(z.cend-6)}, {}, report);
-      pcode=image.start;
-      pcode_size=image ? image.update : -1;
-#ifdef ZPAQ_A64_TRACE
-      std::fprintf(stderr,"@@cache C %s %llu %llu %llu\n",a64::describe(lookup.reason),
-                   lookup.wait,lookup.build,lookup.install);
-      std::fprintf(stderr,"@@bind C %d %lld\n@@comp %u %d %d %d\n",int(image.hit),
-                   a64::trace::elapsed(started),unsigned(z.header[6]),
-                   image.bytes,image.update,int(image.hit));
-#endif
-    }
+    if (pcode_size==0) bindPredictor();
     if (!pcode) {
 #ifdef ZPAQ_A64_TRACE
       ++a64::trace::counts.fallback;
@@ -1707,6 +1712,64 @@ void Predictor::update(int y) {
 }
 
 #ifdef ZPAQ_JIT_A64
+void ZPAQL::bindVm(int passes) {
+#ifdef ZPAQ_A64_TRACE
+  const auto started=a64::trace::Clock::now();
+#endif
+  a64::Image image;
+  a64::FlowFailure why;
+  a64::CacheReport* report=nullptr;
+#ifdef ZPAQ_A64_TRACE
+  a64::CacheReport lookup;
+  report=&lookup;
+#endif
+  if (hend>hbegin && hbegin>=0 && hend<=header.isize())
+    image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
+                         std::countr_zero(m.size()),std::countr_zero(h.size()),&why,header[6]==0,report,passes);
+  rcode=image.start;
+  rcode_size=image ? image.bytes : -1;
+#ifdef ZPAQ_A64_TRACE
+  const bool post=header[6]==0;
+  std::fprintf(stderr,"@@cache %c %s %llu %llu %llu\n",post?'P':'H',
+               a64::describe(lookup.reason),lookup.wait,lookup.build,lookup.install);
+  if (!image) std::fprintf(stderr,"@@declined %c %s %u\n",post?'P':'H',
+                            a64::describe(why.issue),why.pc);
+  std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
+               int(image.hit),a64::trace::elapsed(started),post?'P':'H',hend-hbegin,
+               rcode_size,int(image.hit),m.size(),h.size());
+#endif
+}
+
+#if ZPAQ_A64_POLICY == 3
+// The caller only offers work at a materialized boundary. The public
+// predictor and VM can still be used without a stream-size estimate.
+void ZPAQL::scheduleVm(size_t symbols, bool shared) {
+  using namespace a64::policy;
+  if (rcode || rcode_size==-1 || hend<=hbegin || hbegin<0 || hend>header.isize()) return;
+  const bool post=header[6]==0;
+  const auto unit=post ? Unit::post : Unit::context;
+  const a64::Program code{&header[hbegin],size_t(hend-hbegin)};
+  const auto left=post ? forecast(unit,code,symbols) : a64::Word(std::min<size_t>(symbols,limit));
+  auto state=[&](int passes) {
+    auto target=a64::vmTarget(std::countr_zero(m.size()),std::countr_zero(h.size()),post,passes);
+    auto p=availability({target,code,{}});
+    return shared && p==a64::Presence::cold ? a64::Presence::warm : p;
+  };
+  const auto direct=state(-1), opt=state(a64::vmPasses);
+  const auto choice=choose(left,estimate(unit,0,a64::Word(code.size())),direct,opt);
+#ifdef ZPAQ_A64_TRACE
+  a64::policy::trace(unit,symbols,left,direct,opt,choice);
+#endif
+  if (choice.tier==Tier::interpreted) {
+    if (choice.threshold==never) rcode_size=stay;
+    else if (!post || rcode_size==-1-a64::postWarmup)
+      rcode_size=delay(2*choice.threshold);
+    return;
+  }
+  bindVm(choice.tier==Tier::direct ? -1 : a64::vmPasses);
+}
+#endif
+
 template<bool batch>
 void ZPAQL::enterCode(U32 input, const U8* next, U32 more, U32* read, U32* left) {
   assert(bufptr>=0 && bufptr<outbuf.isize());
@@ -1765,39 +1828,13 @@ void ZPAQL::run(U32 input) {
 #endif
   // 0 = unbound, -1 = rejected once, < -1 = interpreted warm-up count.
   if (rcode_size < -1) {
-    if (++rcode_size==-1) rcode_size=0;
+    if (rcode_size!=a64::policy::stay && ++rcode_size==-1) rcode_size=0;
 #ifdef ZPAQ_A64_TRACE
     ++(header[6] ? a64::trace::counts.deferredH : a64::trace::counts.deferredP);
 #endif
     return run0(input);
   }
-  if (rcode_size==0) {
-#ifdef ZPAQ_A64_TRACE
-    const auto started=a64::trace::Clock::now();
-#endif
-    a64::Image image;
-    a64::FlowFailure why;
-    a64::CacheReport* report=nullptr;
-#ifdef ZPAQ_A64_TRACE
-    a64::CacheReport lookup;
-    report=&lookup;
-#endif
-    if (hend>hbegin && hbegin>=0 && hend<=header.isize())
-      image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
-                           std::countr_zero(m.size()),std::countr_zero(h.size()),&why,header[6]==0,report);
-    rcode=image.start;
-    rcode_size=image ? image.bytes : -1;
-#ifdef ZPAQ_A64_TRACE
-    const bool post=header[6]==0;
-    std::fprintf(stderr,"@@cache %c %s %llu %llu %llu\n",post?'P':'H',
-                 a64::describe(lookup.reason),lookup.wait,lookup.build,lookup.install);
-    if (!image) std::fprintf(stderr,"@@declined %c %s %u\n",post?'P':'H',
-                              a64::describe(why.issue),why.pc);
-    std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
-                 int(image.hit),a64::trace::elapsed(started),post?'P':'H',hend-hbegin,
-                 rcode_size,int(image.hit),m.size(),h.size());
-#endif
-  }
+  if (rcode_size==0) bindVm(a64::vmPasses);
   if (rcode) return enterCode<false>(input,nullptr,0,nullptr,nullptr);
 #ifdef ZPAQ_A64_TRACE
   ++a64::trace::counts.fallback;

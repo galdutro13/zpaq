@@ -2,6 +2,7 @@
 #pragma once
 #include "runtime.hpp"
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <chrono>
 #include <memory>
@@ -22,6 +23,7 @@ struct CacheKey {
   Target target;
   std::span<const Byte> program, model;
 };
+enum class Presence { cold, warm, hit, full };
 enum class Decline { none, entries, bytes, keys, build, policy, publication };
 inline const char* describe(Decline why) {
   switch (why) {
@@ -100,6 +102,22 @@ class CodeCache {
     std::lock_guard lock(gate);
     return stats;
   }
+  // Advisory only. Check an exact key at stream boundaries without
+  // installing an entry or touching the hit and miss counters.
+  Presence presence(const CacheKey& key) const {
+    std::lock_guard lock(gate);
+    if (!stats.installed) return Presence::cold;
+    size_t slot = index(key);
+    while (table[slot]) {
+      if (table[slot]->matches(key)) return Presence::hit;
+      slot = (slot + 1) & (buckets - 1);
+    }
+    if (stats.installed >= maxEntries || stats.codeBytes >= Arena::maxBytes ||
+        key.program.size() > maxKeyBytes - stats.keyBytes ||
+        key.model.size() > maxKeyBytes - stats.keyBytes - key.program.size())
+      return Presence::full;
+    return Presence::warm;
+  }
   // Compilation and installation share a single writer. Readers only enter
   // here at bind time. Once installed, an image can be called without a lock.
   template <class Builder>
@@ -163,10 +181,16 @@ class CodeCache {
     return image;
   }
 };
+// A cold scheduling probe must not construct and touch the entire hash table.
+inline std::atomic<CodeCache*> activeCache{nullptr};
 inline CodeCache& codeCache() {
   // Keep borrowed entry points valid during teardown of static ZPAQ clients.
   alignas(CodeCache) static std::byte storage[sizeof(CodeCache)];
-  static CodeCache* const instance = ::new (storage) CodeCache;
+  static CodeCache* const instance = [] {
+    CodeCache* cache = ::new (storage) CodeCache;
+    activeCache.store(cache, std::memory_order_release);
+    return cache;
+  }();
   return *instance;
 }
 template <class Builder>

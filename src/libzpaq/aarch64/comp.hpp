@@ -1,6 +1,7 @@
 // Emit position-independent predictor and training entry points from validated COMP.
 // The header is immutable during compilation. All live pointers are call arguments.
 #pragma once
+#include "options.hpp"
 #include "model.hpp"
 #include "cache.hpp"
 #include "fragments.hpp"
@@ -35,9 +36,8 @@ inline bool hasCssc() noexcept {
 }
 // The low two bits of a bound predictor's aligned update offset advertise
 // the presence of the byte entries. A rejected extension is tried only once.
-inline constexpr Word encodeByte = 1, decodeByte = 2;
 inline constexpr int noExtension = 1 << 30;
-inline constexpr int updateMask = 0x3ffffffc;
+inline constexpr int updateMask = 0x1ffffffc;
 inline constexpr int encodeOffset = 4, decodeOffset = 8;
 inline constexpr Word earlyIcm = 1, earlyIsse = 2;
 struct RangeFrame {

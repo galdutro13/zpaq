@@ -8,13 +8,19 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import FROZEN, check_builds, check_case, compare_bytes
+from campaign import FROZEN, check_builds, check_case, compare_bytes, make_data
 from summarize import read
 
 from build import BASE, ENV
 
 
 class Protocol(unittest.TestCase):
+    def test_seed(self):
+        for kind in ("records", "random", "periodic", "mixed"):
+            first = make_data(kind, 65535, None)
+            self.assertEqual(first, make_data(kind, 65535, None, 715))
+            self.assertNotEqual(first, make_data(kind, 65535, None, 2213))
+
     def test_bytes(self):
         compare_bytes(b"abc", b"abc", "same")
         with self.assertRaisesRegex(RuntimeError, "first difference', 2"):

@@ -239,3 +239,48 @@ read containing the next symbol. In the opposite direction only an
 immediately flushable 16 KiB chunk can bypass staging. When the exact
 output buffer throws, its pending bytes are copied back before propagating
 the exception. SHA1 observes the same bytes in the same order. `ZPAQ_A64_NO_STORE` disables these paths.
+
+## Stream-size policy
+
+`ZPAQ_A64_POLICY` selects one of the following configurations.
+
+| Value | Behavior |
+| --- | --- |
+| 0 | Interpreter throughout with no code publication |
+| 1 | Direct VM translation and the compact predictor |
+| 2 | Immediate optimized translation with byte entries on compatible I/O |
+| 3 | Adaptive dispatch for the approved families (default) |
+| 4 | Fixed warm-up of the earlier arm64 backend |
+
+The public predictor, an isolated VM and an arithmetic stream do not have
+the same information. Only a codec can estimate the remaining amount of
+input. The adaptive policy uses the actual in-memory source bounds, the
+preprocessor's current position, a declared unmodeled frame length or the
+bytes already buffered. For modeled decoding a bounded numeric size in the
+first comment can refine that estimate. No hint changes a frame limit, an
+allocation, a loop bound on decoded data, a checksum or an input cursor.
+
+`policy.hpp` estimates work in complete symbols. A cold binding includes
+the one-time system frameworks and MAP_JIT setup. A warm cache miss pays
+for compilation and installation. A hit needs a lookup and transition.
+Each candidate must save strictly more than its setup cost over the
+estimated remaining work. If both qualify the larger net saving wins.
+A direct image can later upgrade at a byte boundary. Only the extra
+savings of the fused loop count toward that decision. Bit 29 of
+`pcode_size` marks an intentionally compact entry. Bit 30 records a
+failed extension. Both are removed before calling the update function.
+
+Per-worker history stores one bounded, exact byte string for each
+direction and VM use. The second matching span predicts eight spans,
+the third and subsequent spans predict sixteen. An unseen shape, a
+different direction or an oversized key receives no reuse multiplier.
+This is an estimate, independent of the executable cache. No clocks
+or locks are added to the per-bit hot path. With no size estimate the
+codec waits for a complete observed prefix. A rejected publication
+falls back once and retains the trained state.
+
+In repeated short streams the delayed encoder lost time for long
+context programs and larger component sets. These families retain
+the earlier immediate path. `ZPAQ_A64_SCHEDULE_ALL` enables the wider
+experiment. A compilation policy is a scheduling hint only. It cannot
+override a rejected model or a platform refusal.

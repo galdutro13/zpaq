@@ -9,7 +9,7 @@ import statistics
 from pathlib import Path
 from types import SimpleNamespace
 
-from campaign import ENV, FROZEN, check_builds, check_case
+from campaign import ENV, FROZEN, check_builds, check_case, make_data, sha
 
 med = statistics.median
 
@@ -113,7 +113,18 @@ def verify(dest, series, main=False):
     require(len(configs) == 1, "need exactly one complete campaign record")
     cfg = json.loads(configs[0].read_text())
     require(cfg["series"] == series, "series configuration")
-    require(cfg["env"] == ENV and cfg["seed"] == 715, "environment")
+    require(cfg["env"] == ENV, "environment")
+    # The frozen release benchmark is always seed 715. Validation on other
+    # seeds requires separate sizes and regenerating each synthetic input.
+    extra_seed = cfg["seed"] != 715
+    if extra_seed:
+        require(
+            not main and cfg["bytes_override"] > 0 and "source" not in cfg["kinds"],
+            "nonstandard seed",
+        )
+        validation = {
+            k: sha(make_data(k, cfg["bytes_override"], None, cfg["seed"])[0]) for k in cfg["kinds"]
+        }
     power = cfg["start"]["power"]
     require("AC Power" in power and cfg["end"]["power"] == power, "power changed")
     a, b = cfg["reference"], cfg["candidate"]
@@ -167,6 +178,8 @@ def verify(dest, series, main=False):
             data["name"] == ident and int(n) == data["bytes"] and int(z) == data["archive_bytes"],
             "case mismatch",
         )
+        if extra_seed:
+            require(data["input_sha256"] == validation[kind], "validation input differs")
         if main or (
             ident in FROZEN["cases"] and not cfg["bytes_override"] and not cfg.get("methods")
         ):
