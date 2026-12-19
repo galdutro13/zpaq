@@ -16,6 +16,7 @@
 #endif
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/comp.hpp"
+#include "aarch64/modeled.hpp"
 #include "aarch64/flow.hpp"
 #if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && \
     !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS)
@@ -763,6 +764,28 @@ bool Decompresser::decompress(int n) {
   if (pp.getState()==PASS_THROUGH)
     return decode([this](int c) { pp.z.outc(c); });
   assert(pp.getState()==5);
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && \
+    !defined(ZPAQ_A64_NO_SINK) && ZPAQ_A64_POLICY == 3
+  // This is a C++ shortcut for already bound PCOMP programs. Keep
+  // it out of both the interpreter and the JIT-only configuration.
+  auto coupled = [&](auto step) {
+    return decode([&](int c) {
+      if (!step(pp.z, c))
+        runProgram(pp.z, c);
+#ifdef ZPAQ_A64_TRACE
+      else {
+        ++a64::trace::counts.p;
+        ++a64::trace::counts.coupled;
+      }
+#endif
+    });
+  };
+  const auto kind = ModeledSink::select(pp.z);
+  if (kind == ModeledSink::inverse)
+    return coupled(ModeledSink::buffer);
+  if (kind == ModeledSink::length)
+    return coupled(ModeledSink::expand);
+#endif
   return decode([this](int c) { runProgram(pp.z, c); });
 }
 

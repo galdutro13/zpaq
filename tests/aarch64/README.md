@@ -469,3 +469,23 @@ ordinary path use the current context for hints. ZPAQ_A64_NO_ADVANCE turns off l
 The a64-advance test compares predictions, weights, hashes, registers, output
 capacity, cursor, encoded bytes and range after short sections and failures.
 Tracing counts only the bytes actually processed ahead.
+
+### Modeled PCOMP steps in the combined build
+
+With both AArch64 switches enabled, the adaptive decoder can handle
+some individual PCOMP calls directly in C++. This requires an already
+compiled program and an exact byte match, including the final zero.
+The 123-byte inverse transform only appends a byte to its input array.
+The 108-byte LZ parser can read a command, build its offset or append a
+literal or a match to the pending output. End of segment and any write
+that could trigger a callback are passed to the VM before changing
+state. A wide transfer requires two non-overlapping eight-byte regions
+that fit before the ring wraps. Short distances use a forward byte loop.
+
+The separate interpreter and JIT-only variants never use this code.
+In diagnostics, P_calls counts logical PCOMP calls, P_native_steps
+counts this C++ shortcut, and P_entries counts actual calls to generated
+code. Define ZPAQ_A64_NO_SINK to disable the shortcut. Define
+ZPAQ_A64_NO_BWT_SINK or ZPAQ_A64_NO_LZ_SINK to isolate either route.
+The a64-sink observer compares full VM state and tests callbacks,
+partial reads, discarded output, mutated programs and checksums.

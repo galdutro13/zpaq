@@ -12,6 +12,9 @@ ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
 ifeq (,$(filter -DZPAQ_A64_NO_ADVANCE -DZPAQ_A64_FUSION=0 -DZPAQ_A64_FUSION=2 -DZPAQ_A64_POLICY=0 -DZPAQ_A64_POLICY=1 -DZPAQ_A64_DENY,$(CPPFLAGS)))
 A64_TESTS += advance
 endif
+ifneq (,$(filter -DZPAQ_NATIVE_A64,$(CPPFLAGS)))
+A64_TESTS += sink
+endif
 A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec policy history paired
 ifeq (,$(filter -DZPAQ_A64_NO_LAZY -DZPAQ_A64_NO_BATCH -DZPAQ_A64_DENY,$(CPPFLAGS)))
 A64_TESTS += lazy

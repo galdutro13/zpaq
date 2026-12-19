@@ -1081,6 +1081,7 @@ public:
 private:
   friend class Decoder;
   friend class PostProcessor;
+  friend struct ModeledSink;
   friend struct DeferredLiterals;
   friend class Encoder;
   friend class Predictor;  // May defer HCOMP compilation without changing object layout.

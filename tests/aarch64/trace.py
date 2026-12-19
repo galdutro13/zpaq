@@ -68,6 +68,7 @@ def collect(work, trace, dest, levels):
                     hs, ps, cs, flushes = map(int, extra)
                     implicit = sum(int(row[0]) for row in get("one"))
                     literals = sum(int(row[0]) for row in get("literals"))
+                    coupled = sum(int(row[0]) for row in get("coupled"))
                     vm = get("vm")
                     comp = get("comp")
                     hcompiled = sum(x[0] == "H" and int(x[2]) > 0 for x in vm)
@@ -88,6 +89,7 @@ def collect(work, trace, dest, levels):
                             "H_calls": h,
                             "H_implicit": implicit,
                             "P_calls": p,
+                            "P_native_steps": coupled,
                             "P_literals": literals,
                             "bits": bits,
                             "batch_bytes": batched,
@@ -127,7 +129,7 @@ def collect(work, trace, dest, levels):
                         }
                     )
                     check(
-                        h >= hs+implicit and literals <= p and p >= ps and bits >= cs and batched <= p and fused <= bits,
+                        h >= hs+implicit and literals <= p and p >= ps + coupled and bits >= cs and batched <= p and fused <= bits,
                         "counts",
                     )
                     if level == 0:
