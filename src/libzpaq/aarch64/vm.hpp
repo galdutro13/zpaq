@@ -1,8 +1,8 @@
 // Direct translation of the ZPAQL instruction set. Integer state is modulo 2^32.
 #pragma once
 #include "runtime.hpp"
+#include "flow.hpp"
 #include <algorithm>
-#include <span>
 #include <system_error>
 
 namespace libzpaq::a64 {
@@ -16,8 +16,7 @@ static_assert(offsetof(VmFrame, b) == 4 && offsetof(VmFrame, c) == 8 &&
               offsetof(VmFrame, pos) == 20 && offsetof(VmFrame, output) == 24 &&
               offsetof(VmFrame, capacity) == 32 && offsetof(VmFrame, pc) == 36);
 using VmFunction = Word (*)(VmFrame*, Byte*, Word*, Word*);
-using Program = std::span<const Byte>;
-inline constexpr size_t vmLimit = 4096;
+inline constexpr size_t directLimit = 4096;
 
 // x0 frame, x1 M, x2 H, x3 R, w4..8 A..D and F, w9..11 scratch.
 // Results and buffered output are committed at HALT and before every host call.
@@ -217,12 +216,12 @@ class VmCompiler : private Assembler {
 
  public:
   VmCompiler(unsigned memoryBits, unsigned hashBits) : mb(memoryBits), hb(hashBits) {}
-  Words compile(Program program) {
-    check(program.size() >= 2 && program.size() <= vmLimit && mb <= 32 && hb <= 32 &&
+  // Earlier linear compiler retained solely for differential tests and timing.
+  Words direct(Program program) {
+    check(program.size() >= 2 && program.size() <= directLimit && mb <= 32 && hb <= 32 &&
               program.back() == 0,
           Rejection::program);
     const Word length = Word(program.size() - 1);
-    // Conservative until the control-flow decoder classifies operands.
     hasOutput = std::find(program.begin(), program.end(), 57) != program.end();
     reserve(length * 3 + 16, length + 4, length / 8);
     std::vector<Label> labels;
@@ -262,15 +261,77 @@ class VmCompiler : private Assembler {
     check(hasHalt && terminal, Rejection::program);
     return finish();
   }
+
+  Words compile(const FlowGraph& graph) {
+    check(mb <= 32 && hb <= 32, Rejection::program);
+    hasOutput = graph.outputs != 0;
+    auto hint = [](size_t n) { return std::min(n, size_t(65536)); };
+    reserve(hint(graph.order.size() * 3 + 16), hint(graph.blocks.size() + 2 * graph.outputs),
+            hint(graph.blocks.size() + 2 * graph.outputs));
+    std::vector<Label> labels;
+    labels.reserve(graph.blocks.size());
+    for (Word i = 0; i < graph.blocks.size(); ++i) labels.push_back(label());
+    load();
+    for (Word i = 0; i < graph.blocks.size(); ++i) {
+      bind(labels[i]);
+      const auto block = graph.blocks[i];
+      for (Word j = block.begin; j < block.end; ++j) {
+        const Word pc = graph.order[j];
+        const auto& n = graph.nodes[pc];
+        using K = Instruction::Kind;
+        switch (n.kind) {
+          case K::normal:
+            operation(n.op, n.literal);
+            break;
+          case K::branch:
+            if (n.op == 39)
+              cbnz(f, labels[graph.nodes[n.target].block]);
+            else
+              cbz(f, labels[graph.nodes[n.target].block]);
+            break;
+          case K::jump:
+            Assembler::b(labels[graph.nodes[n.target].block]);
+            break;
+          case K::out:
+            out(pc + 1);
+            break;
+          case K::halt:
+            halt(pc + 1);
+            break;
+          case K::trap:
+            save(pc + 1);
+            mvn(WReg(0), wzr);
+            ret();
+            break;
+        }
+      }
+      const auto next = graph.nodes[graph.order[block.end - 1]].next;
+      if (next != noPc && graph.nodes[next].block != i + 1)
+        Assembler::b(labels[graph.nodes[next].block]);
+    }
+    return finish();
+  }
+  Words compile(Program code) { return compile(FlowGraph(code)); }
 };
 
-inline Image compileVm(Program code, unsigned mb, unsigned hb) noexcept {
+inline Image compileVm(Program code, unsigned mb, unsigned hb,
+                       FlowFailure* why = nullptr) noexcept {
+  FlowFailure failure;
   try {
-    return arena().publish(VmCompiler(mb, hb).compile(code));
-  } catch (Rejection) {
+    auto words = VmCompiler(mb, hb).compile(code);
+    Image result = arena().publish(words);
+    if (result) return result;
+    failure.issue = FlowIssue::publication;
+  } catch (FlowFailure issue) {
+    failure = issue;
+  } catch (Rejection issue) {
+    failure.issue = issue == Rejection::capacity ? FlowIssue::encodingLimit : FlowIssue::encoding;
   } catch (const std::bad_alloc&) {
+    failure.issue = FlowIssue::memory;
   } catch (const std::system_error&) {
+    failure.issue = FlowIssue::system;
   }
+  if (why) *why = failure;
   return {};
 }
 }  // namespace libzpaq::a64

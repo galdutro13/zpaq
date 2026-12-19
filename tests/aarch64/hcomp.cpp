@@ -121,16 +121,16 @@ static void directed() {
       run({cmp, 127, jump, 1, 9, 223, 7, 56, 0}, true);
       run({39, 2, cmp, 127, jump, 1, 9, 223, 7, 56, 0}, true);
     }
-  // Initial linear compiler must decline these *before* any observable effect.
-  run({63, 1, 71, 9, 56, 0}, false);  // branch into an operand
-  run({63, 1, 0, 56, 0}, false);      // skipped ERROR
-  run({56, 1, 0}, false);             // unused tail
+  // Reachability handles four cases outside the original linear compiler.
+  run({63, 1, 71, 9, 56, 0}, true);  // branch into an operand
+  run({63, 1, 0, 56, 0}, true);      // skipped ERROR
+  run({56, 1, 0}, true);             // unused tail
   Bytes longest(4094, 1);
   longest.push_back(56);
   longest.push_back(0);
   run(longest, true);
   longest.insert(longest.begin(), 1);
-  run(longest, false);
+  run(longest, true);
   std::printf("HCOMP directed=%u with single-step oracle OK\n", cases);
 
   ZPAQL a, b;

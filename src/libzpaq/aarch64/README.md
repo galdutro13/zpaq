@@ -60,3 +60,22 @@ The frame length in an unmodeled stream is only a scheduling hint.
 Direct calls to an initialized VM are eligible immediately. The predictor
 and the postprocessor may defer compilation to avoid paying the first
 publication cost on tiny segments.
+
+## VM control flow
+
+`flow.hpp` builds a graph indexed by byte position. Every reachable
+position enters the work queue once. A jump may start at the second or
+third byte of another instruction. Block layout is independent of byte
+offsets, so emission checks the fallthrough edge after every block.
+Uses and definitions include the address registers. The two byte-memory
+operands may alias. OUT, HALT and the explicit ERROR instruction expose
+the VM state. ERROR uses a distinct return status and the ordinary C++
+error path after committing PC. No generated code unwinds.
+
+The graph accepts lengths up to the 16-bit field limit. Individual images
+have a separate budget of 65,536 machine words and labels. The offset for an
+OUT continuation fits a 16-bit instruction index. Range checks, reserved
+opcodes, truncated operands and a missing fallthrough destination can
+decline translation. All are detected before publishing an entry point.
+Unreachable bytes do not require a valid decoding. The old linear translator
+remains callable by tests for comparisons on its original input domain.

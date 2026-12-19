@@ -1680,13 +1680,16 @@ void ZPAQL::run(U32 input) {
     const auto started=a64::trace::Clock::now();
 #endif
     a64::Image image;
+    a64::FlowFailure why;
     if (hend>hbegin && hbegin>=0 && hend<=header.isize())
       image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
-                           std::countr_zero(m.size()),std::countr_zero(h.size()));
+                           std::countr_zero(m.size()),std::countr_zero(h.size()),&why);
     rcode=image.start;
     rcode_size=image ? image.bytes : -1;
 #ifdef ZPAQ_A64_TRACE
     const bool post=header[6]==0;
+    if (!image) std::fprintf(stderr,"@@declined %c %s %u\n",post?'P':'H',
+                              a64::describe(why.issue),why.pc);
     std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
                  int(image.hit),a64::trace::elapsed(started),post?'P':'H',hend-hbegin,
                  rcode_size,int(image.hit),m.size(),h.size());
@@ -1702,6 +1705,7 @@ void ZPAQL::run(U32 input) {
       a=state.a; b=state.b; c=state.c; d=state.d; f=int(state.f);
       pc=hbegin+int(state.pc);
       bufptr=int(state.pos);
+      if (resume==a64::vmError) return err();
       if (resume) {
         assert(resume<U32(rcode_size/4) && bufptr==outbuf.isize());
 #ifdef ZPAQ_A64_TRACE
