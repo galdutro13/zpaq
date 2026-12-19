@@ -21,13 +21,33 @@ namespace libzpaq {
 // Patterns (E8|E9 xx xx xx 00|FF) at offset i replace the 3 middle
 // bytes with x+i mod 2^24, LSB first, reading backward.
 void e8e9(unsigned char* buf, int n) {
-  for (int i=n-5; i>=0; --i) {
-    if (((buf[i]&254)==0xe8) && ((buf[i+4]+1)&254)==0) {
-      unsigned a=(buf[i+1]|buf[i+2]<<8|buf[i+3]<<16)+i;
-      buf[i+1]=a;
-      buf[i+2]=a>>8;
-      buf[i+3]=a>>16;
+  const auto change=[&](int pos) {
+    if (((buf[pos+4]+1)&254)!=0) return;
+    const unsigned a=(buf[pos+1]|buf[pos+2]<<8|buf[pos+3]<<16)+pos;
+    buf[pos+1]=a;
+    buf[pos+2]=a>>8;
+    buf[pos+3]=a>>16;
+  };
+  int i=n-5;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_E8E9)
+  while (i>=15) {
+    // Later replacements can modify the high byte at pos+4. Collect
+    // opcode positions only, then test each high byte in reverse order.
+    const int base=i-15;
+    const auto bytes=vld1q_u8(buf+base);
+    const auto tags=vceqq_u8(vshrq_n_u8(bytes,1),vdupq_n_u8(0x74));
+    const auto nibbles=vshrn_n_u16(vreinterpretq_u16_u8(tags),4);
+    auto hits=vget_lane_u64(vreinterpret_u64_u8(nibbles),0);
+    while (hits) {
+      const int bit=(63-std::countl_zero(hits))&~3;
+      change(base+bit/4);
+      hits&=(std::uint64_t(1)<<bit)-1;
     }
+    i-=16;
+  }
+#endif
+  for (; i>=0; --i) {
+    if ((buf[i]&254)==0xe8) change(i);
   }
 }
 
@@ -65,6 +85,12 @@ class LZBuffer final: public libzpaq::Reader {
   unsigned nbits;             // number of bits in bits
   unsigned rpos, wpos;        // read, write pointers
   unsigned idx;               // BWT index
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIVBWT)
+  const unsigned char* bwt=nullptr;
+  static constexpr unsigned bwtExtra=2;
+#else
+  static constexpr unsigned bwtExtra=1;
+#endif
   const unsigned* sa;         // suffix array for BWT or LZ77-SA
   unsigned* isa;              // inverse suffix array for LZ77-SA
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
@@ -171,7 +197,7 @@ int LZBuffer::read(char* p, int n) {
 }
 
 LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
-    ht((args[1]&3)==3 ? (inbuf.size()+1)*!sap      // for BWT suffix array
+    ht((args[1]&3)==3 ? (inbuf.size()+bwtExtra)*!sap // BWT scratch
         : args[5]-args[0]<21 ? 1u<<args[5]         // for LZ77 hash table
         : (inbuf.size()*!sap)+(1u<<17<<args[0])),  // for LZ77 SA and ISA
     in(inbuf.data()),
@@ -210,6 +236,22 @@ LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
     else {
       assert(ht.size()>=n);
       assert(ht.size()>0);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIVBWT)
+      if (level==3 && n>0) {
+        // divbwt copies its result forward. Source word k starts at
+        // byte 4+4*k, past every destination byte through k+1. Keep
+        // room for n+1 work words without modifying the caller's data.
+        auto* bytes=reinterpret_cast<unsigned char*>(&ht[0]);
+        const int primary=divbwt(in,bytes,reinterpret_cast<int*>(&ht[1]),n);
+        if (primary>0 && unsigned(primary)<=n) {
+          std::memmove(bytes+primary+1,bytes+primary,n-primary);
+          bytes[primary]=255;
+          for (int j=0; j<4; ++j) bytes[n+1+j]=unsigned(primary)>>(8*j);
+          bwt=bytes;
+          return;
+        }
+      }
+#endif
       sa=&ht[0];
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
 #ifndef ZPAQ_A64_NO_PREFIX
@@ -239,6 +281,15 @@ void LZBuffer::fill() {
   // BWT
   if (level==3) {
     assert(in || n==0);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIVBWT)
+    if (bwt) {
+      const auto used=std::min(unsigned(BUFSIZE)-wpos,n+5-i);
+      std::memcpy(buf+wpos,bwt+i,used);
+      wpos+=used;
+      i+=used;
+      return;
+    }
+#endif
     assert(sa);
     for (; wpos<BUFSIZE && i<n+5; ++i) {
       if (i==0) put(n>0 ? in[n-1] : 255);

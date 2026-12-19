@@ -299,3 +299,25 @@ boundaries. It retains the original 171 cases and can be combined with
 the 288 cases from `--extended`. The fixed seed 132436 at size 131099
 exercises a match that fills the output buffer immediately before
 a run of literals. A new run must start in the next invocation.
+
+### E8E9 and Burrows-Wheeler preprocessing
+
+The optional E8E9 filter marks 16 possible opcodes per iteration and
+rechecks the fourth following byte at each position in descending order.
+An earlier replacement in the loop can change that byte. A scalar tail
+handles short buffers. Use `ZPAQ_A64_NO_E8E9` to isolate the vector loop.
+
+For BWT without a caller-supplied suffix array, `divbwt` emits bytes
+directly. Its work area starts one word after the byte destination,
+so the forward conversion reads each word before its storage can be
+overwritten. This uses one more scratch word than the original allocation.
+Insert the sentinel at the returned primary index, then append the
+four-byte little-endian index. An unsuccessful call continues to the
+original sorter. Define `ZPAQ_A64_NO_DIVBWT` for the original path.
+
+The `transform` observer compares the E8E9 filter against scalar forward
+and inverse operations. It verifies the BWT order independently on small
+inputs, uses the original suffix array on longer ones, alternates single
+and bulk reads, supplies external arrays and injects allocation failures
+into a private translation unit. Explicit methods `x0,4` and `x0,3` isolate
+the two transforms in the library. Their speedups apply to those methods.
