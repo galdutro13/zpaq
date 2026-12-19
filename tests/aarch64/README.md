@@ -321,3 +321,19 @@ inputs, uses the original suffix array on longer ones, alternates single
 and bulk reads, supplies external arrays and injects allocation failures
 into a private translation unit. Explicit methods `x0,4` and `x0,3` isolate
 the two transforms in the library. Their speedups apply to those methods.
+
+### Initial SSE probabilities
+
+In native builds the first 32 values of an SSE table depend only on
+the initial count. Repeat that 128-byte pattern up to 8 KiB, then
+copy complete chunks to the remaining distinct addresses. The number
+of contexts is a power of two. Every copy has the same size as its
+source and the final table exactly matches the per-word calculation.
+This is a native library optimization in C and D. It is independent
+of the JIT and of the CPU instruction sets used for vector arithmetic.
+
+The `lattice` observer checks 31 configurations, from a single context
+to 16,777,216 words. It changes the entire table between initializations
+and checks a second component with a different limit in every case.
+Define `ZPAQ_A64_NO_SSE_INIT` to measure the original initialization
+without disabling the other native paths.

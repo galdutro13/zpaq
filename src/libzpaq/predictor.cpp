@@ -5,6 +5,7 @@
 #include "aarch64/options.hpp"
 #endif
 #include <array>
+#include <cstring>
 #include <type_traits>
 
 namespace libzpaq {
@@ -445,8 +446,24 @@ void Predictor::init() {
         if (cp[3]>cp[4]*4) error("SSE start > limit*4");
         cr.cm.resize(32, cp[1]);
         cr.limit=cp[4]*4;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SSE_INIT)
+        {
+          // All contexts start with the same 32-point interpolation table.
+          // The table length is 32 times a power of two. The initial chunk
+          // therefore divides the total exactly, even for a single context.
+          U32 initial[32];
+          for (int j=0; j<32; ++j) initial[j]=U32(squash(j*64-992))<<17|cp[3];
+          constexpr size_t chunk=2048;
+          const size_t end=cr.cm.size()<chunk ? cr.cm.size() : chunk;
+          for (size_t j=0; j<end; j+=32)
+            std::memcpy(&cr.cm[j],initial,sizeof(initial));
+          for (size_t j=end; j<cr.cm.size(); j+=end)
+            std::memcpy(&cr.cm[j],&cr.cm[0],end*sizeof(U32));
+        }
+#else
         for (size_t j=0; j<cr.cm.size(); ++j)
           cr.cm[j]=squash((j&31)*64-992)<<17|cp[3];
+#endif
         break;
       default: error("unknown component type");
     }
