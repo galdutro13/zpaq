@@ -1177,6 +1177,7 @@ private:
   void bindPredictor();
   bool bindByte(unsigned direction);
   void finishByte(int c);
+  bool canAdvance() const;
 
   // Predictor state
   int c8;               // last 0...7 bits.
@@ -1342,6 +1343,7 @@ public:
 private:
   friend class Compressor;
   int fillUnmodeled(const char* data, int size);
+  bool advance(const char*, int);
   U32 low, high; // range
   Predictor pr;  // to get p
   Array<char> buf; // unmodeled input

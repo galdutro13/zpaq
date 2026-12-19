@@ -300,6 +300,9 @@ bool Compressor::compress(int n) {
       continue;
     }
 #endif
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_NO_ADVANCE) && (!defined(ZPAQ_A64_FUSION) || (ZPAQ_A64_FUSION&1))
+    if (!stored && !verify && enc.advance(buf,nr)) continue;
+#endif
     for (int i=stored; i<nr; ++i) {
       int ch=U8(buf[i]);
       enc.compress(ch);

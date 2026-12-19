@@ -103,13 +103,19 @@ def check_fragments():
     names = [s[1:] for s in lines if s.startswith(":")]
     code = [s for s in lines if s and not s.startswith(":")]
     check_fields(code)
+    row_access = {"saveHistoryRow", "readHistoryRow", "trainHistoryRow"}
     cpp = [
         '#include "fragments.hpp"',
         "#include <cstdio>",
         "struct Test : libzpaq::a64::Fragments { void run(unsigned x,unsigned n,unsigned width) {",
         "i=j=k=rate=wt=mask=x; bits=bufbits=rowbits=ssebits=n;",
         "mul=width; lane=(width-4)&~3u;",
-        *(name + "();" for name in names),
+        "rowStack = x >= 21;",
+        # Indices above 25 use regular table loads in the compiler.
+        *(
+            ("i=x>25?25:x; " if name in row_access else "i=x; ") + name + "();"
+            for name in names
+        ),
         "auto w=finish(); std::fwrite(w.data(), sizeof(w[0]), w.size(), stdout);",
         "}};",
         "int main() {",
@@ -130,7 +136,19 @@ def check_fragments():
             strict=True,
         ):
             values[key] = x * 14 + slot
-        for statement in code:
+        values["frameWords"] = 62 if x >= 21 else 10
+        values["savedRow"] = 10 + 2 * min(x, 25)
+        fragment = ""
+        for statement in lines:
+            if not statement:
+                continue
+            if statement.startswith(":"):
+                fragment = statement[1:]
+                continue
+            index = min(x, 25) if fragment in row_access else x
+            values["ht"] = index * 14 + 8
+            values["cm"] = index * 14 + 5
+            values["cxt"] = index * 14 + 1
             if n == 0 and statement.startswith("ubfx ") and "@" in statement:
                 dst = statement.split()[1].rstrip(",")
                 text.append("mov " + dst + ", wzr")

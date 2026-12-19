@@ -54,6 +54,10 @@ struct Probe : Fragments {
     bits = 33;
     cmPredict();
   }
+  void invalidRow() {
+    i = 26;
+    saveHistoryRow();
+  }
   void invalidRate() {
     rate = 256;
     mix2Update();
@@ -139,6 +143,7 @@ static void invalid() {
   reject(operand, [] { Probe().invalidTail(); });
   reject(operand, [] { Probe().invalidWidth(); });
   reject(operand, [] { Probe().invalidRate(); });
+  reject(operand, [] { Probe().invalidRow(); });
   reject(operand, [] { field<1, 32, 10>(0); });
   reject(branch, [] { branchField<19>(1048576); });
   reject(branch, [] { branchField<19>(-1048580); });

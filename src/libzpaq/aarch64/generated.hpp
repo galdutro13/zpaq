@@ -449,7 +449,6 @@
   }
 
   void fastStart() {
-    emit(0xa9bb53f3u);  // stp x19, x20, [sp, #-80]!
     emit(0xa9015bf5u);  // stp x21, x22, [sp, #16]
     emit(0xa90263f7u);  // stp x23, x24, [sp, #32]
     emit(0xa9036bf9u);  // stp x25, x26, [sp, #48]
@@ -496,7 +495,7 @@
     emit(0xa9436bf9u);  // ldp x25, x26, [sp, #48]
     emit(0xa94263f7u);  // ldp x23, x24, [sp, #32]
     emit(0xa9415bf5u);  // ldp x21, x22, [sp, #16]
-    emit(0xa8c553f3u);  // ldp x19, x20, [sp], #80
+    emit(0xa8c053f3u | field<0,62,15>((rowStack ? 62u : 10u)));  // ldp x19, x20, [sp], #@frameWords
     emit(0xd65f03c0u);  // ret
   }
 
@@ -576,7 +575,7 @@
     emit(0xa9436bf9u);  // ldp x25, x26, [sp, #48]
     emit(0xa94263f7u);  // ldp x23, x24, [sp, #32]
     emit(0xa9415bf5u);  // ldp x21, x22, [sp, #16]
-    emit(0xa8c553f3u);  // ldp x19, x20, [sp], #80
+    emit(0xa8c053f3u | field<0,62,15>((rowStack ? 62u : 10u)));  // ldp x19, x20, [sp], #@frameWords
     emit(0xd65f03c0u);  // ret
   }
 
@@ -977,4 +976,154 @@
     emit(0x53185f39u);  // lsl w25, w25, #8
     emit(0x11c40739u);  // umax w25, w25, #1
     emit(0x17fffff7u);  // b 2b
+  }
+
+  void fastSave() {
+    emit(0xa9bb53f3u);  // stp x19, x20, [sp, #-80]!
+  }
+
+  void fastSaveRows() {
+    emit(0xa9a153f3u);  // stp x19, x20, [sp, #-496]!
+  }
+
+  void saveHistoryRow() {
+    emit(0xf940000au | field<0,4095,10>((std::uint64_t(i)*14+8)));  // ldr x10, [x0, #@ht]
+    emit(0x8b2c414au);  // add x10, x10, w12, uxtw
+    emit(0xf940000cu | field<0,4095,10>((std::uint64_t(i)*14+5)));  // ldr x12, [x0, #@cm]
+    emit(0xa90033eau | field<0,60,15>((10u + i*2)));  // stp x10, x12, [sp, #@savedRow]
+  }
+
+  void readHistoryRow() {
+    emit(0xa94033eau | field<0,60,15>((10u + i*2)));  // ldp x10, x12, [sp, #@savedRow]
+    emit(0x3869694du);  // ldrb w13, [x10, x9]
+    emit(0xf900000du | field<0,4095,10>((std::uint64_t(i)*14+1)));  // str x13, [x0, #@cxt]
+  }
+
+  void trainHistoryRow() {
+    emit(0xa94033eau | field<0,60,15>((10u + i*2)));  // ldp x10, x12, [sp, #@savedRow]
+    emit(0xf940000du | field<0,4095,10>((std::uint64_t(i)*14+1)));  // ldr x13, [x0, #@cxt]
+    emit(0x531e75aeu);  // lsl w14, w13, #2
+    emit(0x386e48cfu);  // ldrb w15, [x6, w14, uxtw]
+    emit(0x3829694fu);  // strb w15, [x10, x9]
+  }
+
+  void knownRow() {
+    emit(0x8b483af1u);  // add x17, x23, x8, lsr #14
+    emit(0x531e75afu);  // lsl w15, w13, #2
+    emit(0x386f4a2fu);  // ldrb w15, [x17, w15, uxtw]
+    emit(0x3829694fu);  // strb w15, [x10, x9]
+  }
+
+  void visitBucket() {
+    emit(0xb940004au | field<0,255,10>(i));  // ldr w10, [x2, #@i]
+    emit(0xf940000bu | field<0,4095,10>((std::uint64_t(i)*14+8)));  // ldr x11, [x0, #@ht]
+    emit(0x0b08114au);  // add w10, w10, w8, lsl #4
+    emit(rowbits ? (0x5300014cu | field<1,32,10>(rowbits)) : 0x2a1f03ecu);  // ubfx w12, w10, #0, #@rowbits
+    emit(0x531c6d8cu);  // lsl w12, w12, #4
+    emit(0xf8ac4970u);  // prfm pstl1keep, [x11, w12, uxtw]
+  }
+
+  void visitHead() {
+    emit(0x52800028u);  // mov w8, #1
+  }
+
+  void visitBody() {
+    emit(0x53041f68u);  // ubfx w8, w27, #4, #4
+    emit(0x11004108u);  // add w8, w8, #16
+  }
+
+  void touchSse() {
+    emit(0xb940004au | field<0,255,10>(i));  // ldr w10, [x2, #@i]
+    emit(0xf940000bu | field<0,4095,10>((std::uint64_t(i)*14+5)));  // ldr x11, [x0, #@cm]
+    emit(0x0b08014au);  // add w10, w10, w8
+    emit(bits ? (0x5300014au | field<1,32,10>(bits)) : 0x2a1f03eau);  // ubfx w10, w10, #0, #@bits
+    emit(0x8b0a1d6bu);  // add x11, x11, x10, lsl #7
+    emit(0xf9800170u);  // prfm pstl1keep, [x11]
+    emit(0xf9802170u);  // prfm pstl1keep, [x11, #64]
+  }
+
+  void touchMix() {
+    emit(0xb940004au | field<0,255,10>(i));  // ldr w10, [x2, #@i]
+    emit(0xf940000bu | field<0,4095,10>((std::uint64_t(i)*14+5)));  // ldr x11, [x0, #@cm]
+    emit(0x5280000cu | field<0,255,5>(mask));  // movz w12, #@mask
+    emit(0x0a08018cu);  // and w12, w12, w8
+    emit(0x0b0c014au);  // add w10, w10, w12
+    emit(bits ? (0x5300014au | field<1,32,10>(bits)) : 0x2a1f03eau);  // ubfx w10, w10, #0, #@bits
+    emit(0x5280000cu | field<0,255,5>(mul));  // movz w12, #@mul
+    emit(0x9b0c7d4au);  // mul x10, x10, x12
+    emit(0x8b0a096bu);  // add x11, x11, x10, lsl #2
+    emit(0xf9800170u);  // prfm pstl1keep, [x11]
+  }
+
+  void touchMixTail() {
+    emit(0xf9802170u);  // prfm pstl1keep, [x11, #64]
+  }
+
+  void fromMix() {
+    emit(0x2a0a03edu);  // mov w13, w10
+    emit(0xb940004au | field<0,255,10>(i));  // ldr w10, [x2, #@i]
+    emit(0xf940000cu | field<0,4095,10>((std::uint64_t(i)*14+11)));  // ldr x12, [x0, #@a16]
+    emit(0xb940002eu | field<0,255,10>(k));  // ldr w14, [x1, #@k]
+    emit(0x0b03014au);  // add w10, w10, w3
+    emit(bits ? (0x5300014au | field<1,32,10>(bits)) : 0x2a1f03eau);  // ubfx w10, w10, #0, #@bits
+    emit(0xf900000au | field<0,4095,10>((std::uint64_t(i)*14+1)));  // str x10, [x0, #@cxt]
+    emit(0x786a598cu);  // ldrh w12, [x12, w10, uxtw #1]
+    emit(0x4b0e01adu);  // sub w13, w13, w14
+    emit(0x53103dceu);  // lsl w14, w14, #16
+    emit(0x1b0d398du);  // madd w13, w12, w13, w14
+    emit(0x13107db1u);  // asr w17, w13, #16
+    emit(0xb9000031u | field<0,255,10>(i));  // str w17, [x1, #@i]
+  }
+
+  void toSse() {
+    emit(0xb940004au | field<0,255,10>(i));  // ldr w10, [x2, #@i]
+    emit(0xf940000cu | field<0,4095,10>((std::uint64_t(i)*14+5)));  // ldr x12, [x0, #@cm]
+    emit(0x0b03014au);  // add w10, w10, w3
+    emit(0x531b694au);  // lsl w10, w10, #5
+    emit(0x110f822bu);  // add w11, w17, #992
+    emit(0x5280f7edu);  // mov w13, #1983
+    emit(0x1adf616bu);  // smax w11, w11, wzr
+    emit(0x1acd696bu);  // smin w11, w11, w13
+    emit(0x0b4b194au);  // add w10, w10, w11, lsr #6
+    emit(0x1200156bu);  // and w11, w11, #63
+    emit(0x8b4b154du);  // add x13, x10, x11, lsr #5
+    emit(0xf900000du | field<0,4095,10>((std::uint64_t(i)*14+1)));  // str x13, [x0, #@cxt]
+    emit(ssebits ? (0x5300014au | field<1,32,10>(ssebits)) : 0x2a1f03eau);  // ubfx w10, w10, #0, #@ssebits
+    emit(0x8b2a498cu);  // add x12, x12, w10, uxtw #2
+    emit(0x29403d8eu);  // ldp w14, w15, [x12]
+    emit(0x530a7dceu);  // lsr w14, w14, #10
+    emit(0x530a7defu);  // lsr w15, w15, #10
+    emit(0x4b0e01efu);  // sub w15, w15, w14
+    emit(0x531a65ceu);  // lsl w14, w14, #6
+    emit(0x1b0b39eeu);  // madd w14, w15, w11, w14
+    emit(0x530d7dceu);  // lsr w14, w14, #13
+    emit(0x78ee58ceu);  // ldrsh w14, [x6, w14, uxtw #1]
+    emit(0xb900002eu | field<0,255,10>(i));  // str w14, [x1, #@i]
+  }
+
+  void toFinal() {
+    emit(0xf940000cu | field<0,4095,10>((std::uint64_t(i)*14+11)));  // ldr x12, [x0, #@a16]
+    emit(0xf900001fu | field<0,4095,10>((std::uint64_t(i)*14+1)));  // str xzr, [x0, #@cxt]
+    emit(0x7940018cu);  // ldrh w12, [x12]
+    emit(0x4b1101cdu);  // sub w13, w14, w17
+    emit(0x53103e31u);  // lsl w17, w17, #16
+    emit(0x1b0d458du);  // madd w13, w12, w13, w17
+    emit(0x13107dadu);  // asr w13, w13, #16
+    emit(0xb900002du | field<0,255,10>(i));  // str w13, [x1, #@i]
+  }
+
+  void futureHints() {
+    emit(0xaa0203efu);  // mov x15, x2
+    emit(0x2a1b03f0u);  // mov w16, w27
+    emit(0xf9401e6au);  // ldr x10, [x19, #56]
+    emit(0xb940426bu);  // ldr w11, [x19, #64]
+    emit(0xb400006au);  // cbz x10, 1f
+    emit(0xaa0a03e2u);  // mov x2, x10
+    emit(0x2a0b03fbu);  // mov w27, w11
+    emit(0xd503201fu);  // nop
+  }
+
+  void currentData() {
+    emit(0xaa0f03e2u);  // mov x2, x15
+    emit(0x2a1003fbu);  // mov w27, w16
   }

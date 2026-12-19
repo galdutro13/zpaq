@@ -35,6 +35,9 @@ params.update(
         "jbytes": ("j*4", 1, 0, 1020),
         "q": ("quadIndex(lane)", 16, 0, 63),
         "woff": ("lane", 4, 0, 254),
+        # Positive LDP/STP displacements are limited to 63 eight-byte words.
+        "frameWords": ("(rowStack ? 62u : 10u)", 8, 0, 62),
+        "savedRow": ("(10u + i*2)", 8, 0, 60),
     }
 )
 

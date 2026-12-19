@@ -394,7 +394,6 @@ str w14, [x1, #@i]
 // x19 Frame, x20 I/O cursor, x21 stretch, x22 dt2k, x23 ns, x24 dt,
 // w25 low, w26 high, w27 curr (decoder) or data (encoder), w28 c8.
 :fastStart
-stp x19, x20, [sp, #-80]!
 stp x21, x22, [sp, #16]
 stp x23, x24, [sp, #32]
 stp x25, x26, [sp, #48]
@@ -435,7 +434,7 @@ ldp x27, x28, [sp, #64]
 ldp x25, x26, [sp, #48]
 ldp x23, x24, [sp, #32]
 ldp x21, x22, [sp, #16]
-ldp x19, x20, [sp], #80
+ldp x19, x20, [sp], #@frameWords
 ret
 :decodeSelect
 cmp w27, w10
@@ -507,7 +506,7 @@ ldp x27, x28, [sp, #64]
 ldp x25, x26, [sp, #48]
 ldp x23, x24, [sp, #32]
 ldp x21, x22, [sp, #16]
-ldp x19, x20, [sp], #80
+ldp x19, x20, [sp], #@frameWords
 ret
 
 
@@ -883,3 +882,134 @@ lsl w25, w25, #8
 umax w25, w25, #1
 b 2b
 3:
+
+// The prologue and both ways out of the byte loop agree on the
+// frame size. The first 80 bytes hold x19..x28. Slots 0..25 each
+// contain the current history row and the probability table.
+:fastSave
+stp x19, x20, [sp, #-80]!
+:fastSaveRows
+stp x19, x20, [sp, #-496]!
+:saveHistoryRow
+ldr x10, [x0, #@ht]
+add x10, x10, w12, uxtw
+ldr x12, [x0, #@cm]
+stp x10, x12, [sp, #@savedRow]
+:readHistoryRow
+ldp x10, x12, [sp, #@savedRow]
+ldrb w13, [x10, x9]
+str x13, [x0, #@cxt]
+:trainHistoryRow
+ldp x10, x12, [sp, #@savedRow]
+ldr x13, [x0, #@cxt]
+lsl w14, w13, #2
+ldrb w15, [x6, w14, uxtw]
+strb w15, [x10, x9]
+:knownRow
+add x17, x23, x8, lsr #14
+lsl w15, w13, #2
+ldrb w15, [x17, w15, uxtw]
+strb w15, [x10, x9]
+
+// Prefetch hints never select a history row or modify the predictor.
+// w8 holds a prospective prefix. w3, w4, w9 and w17 are preserved.
+:visitBucket
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@ht]
+add w10, w10, w8, lsl #4
+ubfx w12, w10, #0, #@rowbits
+lsl w12, w12, #4
+prfm pstl1keep, [x11, w12, uxtw]
+:visitHead
+mov w8, #1
+:visitBody
+ubfx w8, w27, #4, #4
+add w8, w8, #16
+:touchSse
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@cm]
+add w10, w10, w8
+ubfx w10, w10, #0, #@bits
+add x11, x11, x10, lsl #7
+prfm pstl1keep, [x11]
+prfm pstl1keep, [x11, #64]
+:touchMix
+ldr w10, [x2, #@i]
+ldr x11, [x0, #@cm]
+movz w12, #@mask
+and w12, w12, w8
+add w10, w10, w12
+ubfx w10, w10, #0, #@bits
+movz w12, #@mul
+mul x10, x10, x12
+add x11, x11, x10, lsl #2
+prfm pstl1keep, [x11]
+:touchMixTail
+prfm pstl1keep, [x11, #64]
+
+// Preserve each p[i] and cxt. Pass MIX→MIX2→SSE→MIX2 through w10,
+// w17 and w14. The final MIX2 table has a single row.
+
+:fromMix
+mov w13, w10
+ldr w10, [x2, #@i]
+ldr x12, [x0, #@a16]
+ldr w14, [x1, #@k]
+add w10, w10, w3
+ubfx w10, w10, #0, #@bits
+str x10, [x0, #@cxt]
+ldrh w12, [x12, w10, uxtw #1]
+sub w13, w13, w14
+lsl w14, w14, #16
+madd w13, w12, w13, w14
+asr w17, w13, #16
+str w17, [x1, #@i]
+:toSse
+ldr w10, [x2, #@i]
+ldr x12, [x0, #@cm]
+add w10, w10, w3
+lsl w10, w10, #5
+add w11, w17, #992
+mov w13, #1983
+smax w11, w11, wzr
+smin w11, w11, w13
+add w10, w10, w11, lsr #6
+and w11, w11, #63
+add x13, x10, x11, lsr #5
+str x13, [x0, #@cxt]
+ubfx w10, w10, #0, #@ssebits
+add x12, x12, w10, uxtw #2
+ldp w14, w15, [x12]
+lsr w14, w14, #10
+lsr w15, w15, #10
+sub w15, w15, w14
+lsl w14, w14, #6
+madd w14, w15, w11, w14
+lsr w14, w14, #13
+ldrsh w14, [x6, w14, uxtw #1]
+str w14, [x1, #@i]
+:toFinal
+ldr x12, [x0, #@a16]
+str xzr, [x0, #@cxt]
+ldrh w12, [x12]
+sub w13, w14, w17
+lsl w17, w17, #16
+madd w13, w12, w13, w17
+asr w13, w13, #16
+str w13, [x1, #@i]
+
+// Select the following symbol only for the hint templates. They use
+// x8 and x10..x12, plus x17 for the high prefix. x15/x16 are free.
+:futureHints
+mov x15, x2
+mov w16, w27
+ldr x10, [x19, #56]
+ldr w11, [x19, #64]
+cbz x10, 1f
+mov x2, x10
+mov w27, w11
+1:
+nop
+:currentData
+mov x2, x15
+mov w27, w16

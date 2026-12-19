@@ -49,6 +49,8 @@ struct RangeFrame {
   Word low, high, current;
   Byte* next;
   Word prefix = 1, history = 1;
+  // Complete M/H/R for a paired program, or a read-only H and
+  // next symbol for ordinary encoder hints. The forms are disjoint.
   struct HashState {
     Byte* m;
     Word* h;
@@ -87,8 +89,10 @@ struct ModelOptions {
 #endif
 #ifdef ZPAQ_A64_HISTORY
   Word history = ZPAQ_A64_HISTORY;
-#else
+#elif defined(ZPAQ_A64_NO_CARRY)
   Word history = 0;
+#else
+  Word history = 2;
 #endif
 #ifdef ZPAQ_A64_MIX_SCALAR
   MixKernel mix = MixKernel::scalar;
@@ -118,6 +122,144 @@ struct ModelOptions {
 
 class ModelCompiler final : private Fragments {
   ModelOptions options;
+  // The bit entries have no local frame. The byte entries choose one
+  // prologue for their entire lifetime, including the corruption exit.
+  bool cachedRow() const {
+    return rowStack && i < 26;
+  }
+  void hist() {
+    if (cachedRow())
+      readHistoryRow();
+    else
+      Fragments::hist();
+  }
+  void updateHist() {
+    if (cachedRow())
+      trainHistoryRow();
+    else
+      Fragments::updateHist();
+  }
+  void knownHistory() {
+    if (cachedRow())
+      knownRow();
+    else
+      Fragments::knownHistory();
+  }
+
+  // Compute only addresses derived from the header and a possible
+  // prefix. These predicates run during compilation. Each hint stays
+  // inside its own validated table even for the highest possible row.
+  enum class Hint { none, sse, mix, history };
+  static Hint hintFor(const Byte* p) {
+#if !defined(ZPAQ_A64_NO_HINTS)
+#ifndef ZPAQ_A64_NO_SSE_HINT
+    if (*p == SSE && p[1] >= 10)
+      return Hint::sse;
+#endif
+#ifndef ZPAQ_A64_NO_MIX_HINT
+    if (*p == MIX && p[1] >= 9)
+      return Hint::mix;
+#endif
+#ifndef ZPAQ_A64_NO_HISTORY_HINT
+    if ((*p == ICM || *p == ISSE) && p[1] >= 10)
+      return Hint::history;
+#endif
+#endif
+    (void)p;
+    return Hint::none;
+  }
+  void hintRows(ModelBytes model, const ModelPlan& layout, bool decode, Label bitLoop) {
+    bool tables = false, buckets = false;
+    if (layout.count < 3 || layout.count > 32) {
+      bind(bitLoop);
+      fastBit();
+      return;
+    }
+    auto part = [&](Word index) { return model.data() + layout.offsets[index]; };
+    for (Word a = 0; a < layout.count; ++a) {
+      const auto h = hintFor(part(a));
+      tables |= h == Hint::sse || h == Hint::mix;
+      buckets |= h == Hint::history;
+    }
+    auto touch = [&] {
+      for (i = 0; i < layout.count; ++i) {
+        const auto* p = part(i);
+        const auto h = hintFor(p);
+        if (h == Hint::sse) {
+          bits = p[1];
+          touchSse(); // 32 words, possibly split across cache lines.
+        } else if (h == Hint::mix) {
+          bits = p[1];
+          mask = p[5];
+          mul = p[3];
+          touchMix();
+          if (mul >= 17)
+            touchMixTail();
+        }
+      }
+    };
+    auto visit = [&] {
+      for (i = 0; i < layout.count; ++i) {
+        const auto* p = part(i);
+        if (hintFor(p) == Hint::history) {
+          rowbits = p[1] + 2;
+          visitBucket();
+        }
+      }
+    };
+    const bool preview = !decode && layout.count >= 12 && (tables || buckets);
+    if (preview)
+      futureHints();
+    // The encoder knows the complete byte and all eight prefixes.
+    if (tables && !decode) {
+      movz(WReg(17), Imm16(256));
+      orr(WReg(17), WReg(17), WReg(27));
+      for (int shift = 8; shift >= 1; --shift) {
+        lsr(WReg(8), WReg(17), Imm5(shift));
+        touch();
+      }
+    }
+    if (buckets) {
+      visitHead();
+      visit();
+      if (!decode) {
+        visitBody();
+        visit();
+      }
+    }
+    if (preview)
+      currentData();
+    bind(bitLoop);
+    fastBit();
+    if (!decode)
+      return;
+    // Just before the fourth bit we have two candidates for the next
+    // history row. MIX and SSE have two children until the eighth bit.
+    if (buckets) {
+      const auto skip = label();
+      cmp(WReg(28), Imm12(8));
+      b(Cond::lo, skip);
+      cmp(WReg(28), Imm12(16));
+      b(Cond::hs, skip);
+      add(WReg(8), WReg(28), WReg(28));
+      visit();
+      add(WReg(8), WReg(8), Imm12(1));
+      visit();
+      bind(skip);
+    }
+    if (tables) {
+      mov(WReg(8), WReg(28));
+      touch();
+      const auto skip = label();
+      cmp(WReg(28), Imm12(128));
+      b(Cond::hs, skip);
+      add(WReg(8), WReg(28), WReg(28));
+      touch();
+      add(WReg(8), WReg(8), Imm12(1));
+      touch();
+      bind(skip);
+    }
+  }
   void mix(bool update) {
     // With a complete byte prefix, consecutive bits necessarily select
     // distinct rows. Fixed-row MIX has a load-after-store dependency and a
@@ -288,6 +430,8 @@ class ModelCompiler final : private Fragments {
             findPacked();
           else
             findRow();
+          if (cachedRow())
+            saveHistoryRow();
         }
       }
       bind(afterRows);
@@ -296,6 +440,24 @@ class ModelCompiler final : private Fragments {
       knownTarget();
     for (i = 0; i < layout.count; ++i) {
       auto p = part(i);
+#ifndef ZPAQ_A64_NO_TAIL_LINK
+      if (*p == MIX2 && i > 0 && i + 3 == layout.count && *part(i - 1) == MIX &&
+          p[2] == i - 1 && p[5] == 255 && hasCssc()) {
+        const auto* a = part(i + 1);
+        const auto* b = part(i + 2);
+        if (*a == SSE && a[2] == i && *b == MIX2 && !b[1] && b[2] == i + 1 && b[3] == i) {
+          bits = p[1];
+          k = p[3];
+          fromMix();
+          ++i;
+          ssebits = a[1] + 5;
+          toSse();
+          ++i;
+          toFinal();
+          continue;
+        }
+      }
+#endif
       if (*p == ICM && (early & earlyIcm)) {
         hist();
         knownHistory();
@@ -359,6 +521,13 @@ class ModelCompiler final : private Fragments {
   }
   void byteBody(ModelBytes model, const ModelPlan& layout, bool decode) {
     const Word early = decode ? 0 : options.early;
+#ifndef ZPAQ_A64_NO_ROW_CACHE
+    rowStack = layout.history && layout.count > 2 && layout.count <= 32;
+#endif
+    if (rowStack)
+      fastSaveRows();
+    else
+      fastSave();
     fastStart();
     if (options.pair && hasCssc() && pairShape(model)) {
       // The history rows are stable for a nibble. Predictions and
@@ -429,8 +598,7 @@ class ModelCompiler final : private Fragments {
       return;
     }
     auto again = label();
-    bind(again);
-    fastBit();
+    hintRows(model, layout, decode, again);
     predictBody(model, layout, early);
     fastProb();
     splitRange(decode);
@@ -439,6 +607,7 @@ class ModelCompiler final : private Fragments {
     fastLoop();
     b(Cond::lo, again);
     fastEnd();
+    rowStack = false;
   }
 
 public:
@@ -506,7 +675,8 @@ inline Target modelTarget(ModelOptions options) noexcept {
     t.entry = EntryKind::encode;
   if (options.fusion == decodeByte)
     t.entry = EntryKind::decode;
-  if ((options.cssc || (options.early & earlyIsse) || (options.history & 2)) && hasCssc())
+  // Late fusion of MIX2 and SSE may also select FEAT_CSSC.
+  if (hasCssc())
     t.isa |= 2;
   return t;
 }

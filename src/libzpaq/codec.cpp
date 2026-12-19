@@ -16,6 +16,7 @@
 #endif
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/comp.hpp"
+#include "aarch64/flow.hpp"
 #if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && \
     !defined(ZPAQ_A64_NO_BATCH) && !defined(ZPAQ_A64_NO_LAZY) && !defined(ZPAQ_A64_NO_LITERALS)
 #include "aarch64/deferred.hpp"
@@ -865,6 +866,87 @@ void Encoder::encode(int y, int p) {
     low+=(low==0); // so we don't code 4 0 bytes in a row
   }
 }
+
+
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_NO_ADVANCE) && (ZPAQ_A64_FUSION&1)
+// Ahead of the entropy coder, HCOMP can neither fail nor call user code.
+// The current predictor reads h[] only, never z.H(i) before the eighth bit.
+bool Predictor::canAdvance() const {
+  if (!z.rcode || z.rcode_size <= 0 || !pcode || pcode_size <= 0 ||
+      !(pcode_size & a64::encodeByte) || c8 != 1 || hmap4 != 1 || z.hend <= z.hbegin ||
+      z.hend - z.hbegin > 4096)
+    return false;
+  try {
+    a64::FlowGraph graph({&z.header[z.hbegin], size_t(z.hend - z.hbegin)});
+    if (graph.outputs)
+      return false;
+    for (auto i : graph.order) {
+      const auto& n = graph.nodes[i];
+      if (n.kind == a64::Instruction::Kind::trap || n.target <= i || n.next <= i)
+        return false;
+    }
+    return true;
+  } catch (const a64::FlowFailure&) {
+  } catch (const std::bad_alloc&) {
+  }
+  return false;
+}
+bool Encoder::advance(const char* data, int n) {
+  const int count = pr.z.header[6];
+  if (n < 256 || count < 12 || count > 32 || !out || typeid(*out) != typeid(StringBuffer) ||
+      !pr.canAdvance())
+    return false;
+  auto& dest = *static_cast<StringBuffer*>(out);
+  U32 narrow[32];
+  const bool wraps = pr.z.h.size() < size_t(count);
+  U32* future = wraps ? narrow : &pr.z.h[0];
+#ifdef ZPAQ_A64_TRACE
+  int advanced = 0;
+#endif
+  for (int index = 0; index < n; ++index) {
+    const int c = U8(data[index]);
+    // A segment marker and eight bits have room for four renormalizations each.
+    if (dest.limit < dest.wpos || dest.limit - dest.wpos < 36 || dest.al < dest.wpos ||
+        dest.al - dest.wpos < 36) {
+      compress(c);
+      continue;
+    }
+    encode(0, 0);
+    pr.z.run(c);
+    if (wraps)
+      for (int i = 0; i < count; ++i)
+        future[i] = pr.z.H(i);
+#ifdef ZPAQ_A64_TRACE
+    ++advanced;
+#endif
+    U8* bytes = dest.p + dest.wpos;
+    a64::RangeFrame frame{pr.st.ns, pr.dt, low, high, U32(c), nullptr};
+    // Optional hint input. The predictor still consumes the current
+    // hashes from pr.h. No pointer into future survives this invocation.
+    if (index + 1 < n) {
+      frame.hash.h = future;
+      frame.hash.c = U8(data[index + 1]);
+    }
+    const int result =
+        a64::invoke<a64::ByteFunction>(pr.pcode + a64::encodeOffset, pr.comp, pr.p, pr.h,
+                                       &frame, bytes, pr.squasht + 2048, pr.stretcht, pr.dt2k);
+    assert(result == c && frame.next >= bytes && frame.next <= bytes + 32);
+    (void)result;
+    low = frame.low;
+    high = frame.high;
+    dest.wpos += size_t(frame.next - bytes);
+    std::memcpy(pr.h, future, size_t(count) * sizeof(U32));
+#ifdef ZPAQ_A64_TRACE
+    a64::trace::counts.bits += 8;
+    a64::trace::counts.fused += 8;
+#endif
+  }
+#ifdef ZPAQ_A64_TRACE
+  std::fprintf(stderr, "@@ahead %d %d\n", count, advanced);
+#endif
+  return true;
+}
+#endif
 
 // compress byte c (0..255 or -1=EOS)
 void Encoder::compress(int c) {
