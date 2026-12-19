@@ -284,3 +284,20 @@ context programs and larger component sets. These families retain
 the earlier immediate path. `ZPAQ_A64_SCHEDULE_ALL` enables the wider
 experiment. A compilation policy is a scheduling hint only. It cannot
 override a rejected model or a platform refusal.
+
+### Direct storage and checksums
+
+`ZPAQ_NATIVE_A64` enables two independent changes. With hardware SHA-1
+available on Apple Silicon, complete blocks go through the existing arm64
+operation in batches. Partial blocks and padding use the same byte routine.
+Define `ZPAQ_A64_NO_DIGEST_BATCH` to isolate this change.
+
+The decoder can finish a pass-through segment by copying validated spans
+from its read-ahead buffer and the remaining input to a distinct, exact
+`StringBuffer` output. This requires an unlimited request, no pending bytes,
+no output digest and no PCOMP. The preflight checks every length up to the
+zero trailer, checks output limits, and attempts to allocate the same final
+capacity as the ordinary flush sequence. On refusal it leaves all cursors
+unchanged. On success it replays the final reader refill, including bytes
+of the following segment. Define `ZPAQ_A64_NO_FORWARD` to force the ordinary
+loop. Subclasses continue to receive their virtual calls in order.

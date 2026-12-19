@@ -1261,6 +1261,7 @@ public:
 private:
   friend class Decompresser;
   bool copyUnmodeled(ZPAQL& output, int n, bool program);
+  bool forwardStored(ZPAQL& output);
   void runBatch(ZPAQL& output, U32 count);
   size_t estimateSymbols(int n, bool atHeader);
   void offerPost(ZPAQL&, size_t);

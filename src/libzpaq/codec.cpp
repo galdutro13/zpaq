@@ -1,6 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include <algorithm>
+#include <cstdlib>
 #if defined(ZPAQ_JIT_A64) || defined(ZPAQ_NATIVE_A64)
 #include <typeinfo>
 #endif
@@ -297,10 +298,99 @@ static void runProgram(ZPAQL& z, int c) {
 static constexpr int pcompThreshold=a64::postWarmup;
 #endif
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
+// The decoder may already have prefetched part of this segment. Keep the
+// buffered span independent of the current input, which can have changed
+// since the refill. The first scan checks all lengths and the zero trailer.
+// No user data is written or consumed until the entire transfer can finish.
+bool Decoder::forwardStored(ZPAQL& output) {
+  if (!in || !output.output || output.bufptr || output.sha1 || curr<16384 ||
+      rpos>wpos || wpos>BUFSIZE || typeid(*in)!=typeid(StringBuffer) ||
+      typeid(*output.output)!=typeid(StringBuffer)) return false;
+  auto& src=*static_cast<StringBuffer*>(in);
+  auto& dst=*static_cast<StringBuffer*>(output.output);
+  if (&src==&dst || src.rpos>src.wpos || src.wpos>src.al || dst.wpos>dst.al ||
+      dst.wpos>dst.limit || src.remaining()>0x7fffffff-BUFSIZE) return false;
+  const size_t first=wpos-rpos, total=first+src.remaining();
+  const auto* a=&buf[0]+rpos;
+  const auto* b=src.p ? src.p+src.rpos : nullptr;
+  const auto at=[&](size_t i) { return i<first ? U8(a[i]) : b[i-first]; };
+  size_t needed=0;
+  auto visit=[&]<bool copy>() -> size_t {
+    U32 n=curr;
+    size_t i=0;
+    while (n) {
+      if constexpr (!copy) {
+        if (n>total-i || total-i-n<4) return 0;
+      }
+      const size_t end=i+n;
+      if constexpr (copy) {
+        if (i<first) {
+          const size_t length=std::min(end,first)-i;
+          dst.write(a+i,int(length));
+          i+=length;
+        }
+        if (i<end) dst.write(reinterpret_cast<const char*>(b+(i-first)),int(end-i));
+      }
+      else needed+=n;
+      i=end;
+      n=U32(at(i))<<24 | U32(at(i+1))<<16 | U32(at(i+2))<<8 | at(i+3);
+      i+=4;
+    }
+    return i;
+  };
+  const size_t used=visit.template operator()<false>();
+  if (!used || needed>dst.limit-dst.wpos) return false;
+  if (needed>dst.al-dst.wpos) {
+    // Model the destination growth in flush order. An unsuccessful attempt
+    // leaves both cursors and allocations intact for the ordinary path.
+    const size_t chunk=output.outbuf.size();
+    size_t capacity=dst.al;
+    if (!chunk) return false;
+    for (size_t i=0; i<needed;) {
+      i+=std::min(chunk,needed-i);
+      const size_t end=dst.wpos+i;
+      if (end>capacity) {
+        do {
+          if (capacity>(size_t(-1)-dst.init)/2) return false;
+          capacity=capacity*2+dst.init;
+        } while (end>=capacity);
+      }
+    }
+    void* memory=std::realloc(dst.p,capacity);
+    if (!memory) return false;
+    dst.p=static_cast<U8*>(memory);
+    dst.al=capacity;
+  }
+  const auto consumed=visit.template operator()<true>();
+  assert(consumed==used);
+  (void)consumed;
+  if (used<=first) rpos+=U32(used);
+  else {
+    // Reproduce the exact last refill, including bytes after the trailer.
+    const size_t bytes=used-first;
+    const size_t prior=(bytes-1)/BUFSIZE*BUFSIZE;
+    src.rpos+=prior;
+    wpos=src.read(&buf[0],BUFSIZE);
+    rpos=U32(bytes-prior);
+    assert(rpos<=wpos);
+  }
+  curr=0;
+#ifdef ZPAQ_A64_TRACE
+  a64::trace::counts.writeDirect+=needed;
+  a64::trace::counts.readDirect+=used>first ? used-first : 0;
+#endif
+  return true;
+}
+#endif
+
 // Consume only the buffered part of this frame. The scalar path handles
 // frame headers, refills, and the exact EOF protocol.
 bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
   assert(!pr.isModeled());
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
+  if (n<0 && !program && forwardStored(output)) return false;
+#endif
 #if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P) && ZPAQ_A64_POLICY != 3
   // A frame already supplies a lower bound on work if completely consumed.
   // The size is only a dispatch hint. It never authorizes a read or write.
