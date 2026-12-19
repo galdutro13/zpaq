@@ -10,11 +10,14 @@ struct VmFrame {
   Word a, b, c, d, f, pos;
   Byte* output;
   Word capacity, pc;
+  const Byte* next = nullptr;
+  Word remaining = 0;
 };
 static_assert(offsetof(VmFrame, b) == 4 && offsetof(VmFrame, c) == 8 &&
               offsetof(VmFrame, d) == 12 && offsetof(VmFrame, f) == 16 &&
               offsetof(VmFrame, pos) == 20 && offsetof(VmFrame, output) == 24 &&
-              offsetof(VmFrame, capacity) == 32 && offsetof(VmFrame, pc) == 36);
+              offsetof(VmFrame, capacity) == 32 && offsetof(VmFrame, pc) == 36 &&
+              offsetof(VmFrame, next) == 40 && offsetof(VmFrame, remaining) == 48);
 using VmFunction = Word (*)(VmFrame*, Byte*, Word*, Word*);
 inline constexpr size_t directLimit = 4096;
 
@@ -27,6 +30,21 @@ class VmCompiler : private Assembler {
   Word unmasked = 0;
   const unsigned mb, hb;
   bool hasOutput = false;
+  // SSA spills may use x16/x17 inside blocks. Keep the cursor in the frame
+  // in that case and use both registers only at HALT.
+  const bool batch;
+  bool liveCursor;
+  static constexpr WReg remaining{16};
+  static constexpr XReg cursor{17};
+
+  void loadCursor() {
+    ldr(cursor, {frame, 40});
+    ldr(remaining, {frame, 48});
+  }
+  void storeCursor() {
+    str(cursor, {frame, 40});
+    str(remaining, {frame, 48});
+  }
 
   WReg& alias(Word name) {
     check(name < 5, Rejection::program);
@@ -74,6 +92,7 @@ class VmCompiler : private Assembler {
     ldp(c, d, {frame, 8});
     ldp(f, pos, {frame, 16});
     movz(factor, Imm16(773));
+    if (liveCursor) loadCursor();
     if (hasOutput) {
       ldr(output, {frame, 24});
       ldr(limit, {frame, 32});
@@ -85,8 +104,19 @@ class VmCompiler : private Assembler {
     stp(f, pos, {frame, 16});
     movz(value, Imm16(next));
     str(value, {frame, 36});
+    if (liveCursor) storeCursor();
   }
-  void halt(Word next) {
+  void halt(Word next, Label entry) {
+    if (batch) {
+      auto done = label();
+      if (!liveCursor) loadCursor();
+      cbz(remaining, done);
+      nextByte(a, cursor);
+      sub(remaining, remaining, Imm12(1));
+      if (!liveCursor) storeCursor();
+      Assembler::b(entry);
+      bind(done);
+    }
     save(next);
     mov(WReg(0), wzr);
     ret();
@@ -226,7 +256,8 @@ class VmCompiler : private Assembler {
 
  public:
 #include "lower.inc"
-  VmCompiler(unsigned memoryBits, unsigned hashBits) : mb(memoryBits), hb(hashBits) {}
+  VmCompiler(unsigned memoryBits, unsigned hashBits, bool multiple = false)
+      : mb(memoryBits), hb(hashBits), batch(multiple), liveCursor(multiple) {}
   // Earlier linear compiler retained solely for differential tests and timing.
   Words direct(Program program) {
     check(program.size() >= 2 && program.size() <= directLimit && mb <= 32 && hb <= 32 &&
@@ -254,7 +285,7 @@ class VmCompiler : private Assembler {
       terminal = op == 56 || op == 63 || op == 255;
       if (op == 56) {
         hasHalt = true;
-        halt(pc);
+        halt(pc, labels[0]);
       } else if (op == 57)
         out(pc);
       else if (op == 39 || op == 47 || op == 63 || op == 255) {
@@ -307,7 +338,7 @@ class VmCompiler : private Assembler {
             out(pc + 1);
             break;
           case K::halt:
-            halt(pc + 1);
+            halt(pc + 1, labels[0]);
             break;
           case K::trap:
             save(pc + 1);
@@ -328,7 +359,7 @@ class VmCompiler : private Assembler {
 // The graph emitter is always available. A failed optimization is retried
 // before publication, with no input consumed and no VM state changed.
 inline Words buildVm(const FlowGraph& graph, unsigned mb, unsigned hb, int passes,
-                     unsigned registers = 5) {
+                     unsigned registers = 5, bool batch = false) {
   constexpr size_t ssaLimit = 8192;
   const bool automatic = passes == -2;
   if (passes != -1 && graph.order.size() <= ssaLimit && (!automatic || graph.order.size() >= 32)) {
@@ -338,12 +369,12 @@ inline Words buildVm(const FlowGraph& graph, unsigned mb, unsigned hb, int passe
       // An isolated CMP+JT/JF was slower on short LZ bytecode.
       if (!automatic || plan.stats.fused >= 3 || plan.stats.grouped >= 8 ||
           (!graph.outputs && graph.order.size() >= 48))
-        return VmCompiler(mb, hb).compile(plan);
+        return VmCompiler(mb, hb, batch).compile(plan);
     } catch (Rejection why) {
       if (why != Rejection::capacity) throw;
     }
   }
-  return VmCompiler(mb, hb).compile(graph);
+  return VmCompiler(mb, hb, batch).compile(graph);
 }
 #ifdef ZPAQ_A64_VM_PASSES
 inline constexpr int vmPasses = ZPAQ_A64_VM_PASSES;
@@ -360,11 +391,20 @@ inline Image compileVm(Program code, unsigned mb, unsigned hb, FlowFailure* why 
                        bool post = false, CacheReport* report = nullptr) noexcept {
   FlowFailure failure;
   try {
-    Target target{post ? EntryKind::postprocessor : EntryKind::context, mb, hb, Word(vmPasses),
-                  vmRegisters};
+#ifdef ZPAQ_A64_NO_BATCH
+    constexpr bool batch = false;
+#else
+    const bool batch = post;
+#endif
+    const auto kind = batch  ? EntryKind::batch
+                      : post ? EntryKind::postprocessor
+                             : EntryKind::context;
+    Target target{kind, mb, hb, Word(vmPasses), vmRegisters};
+    if (batch) target.abi = 2;
     Image result = bindCode(
         {target, code, {}},
-        [&](int&) { return buildVm(FlowGraph(code), mb, hb, vmPasses, vmRegisters); }, report);
+        [&](int&) { return buildVm(FlowGraph(code), mb, hb, vmPasses, vmRegisters, batch); },
+        report);
     if (result) return result;
     failure.issue = FlowIssue::publication;
   } catch (FlowFailure issue) {

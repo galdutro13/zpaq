@@ -1706,6 +1706,55 @@ void Predictor::update(int y) {
 #endif
 }
 
+#ifdef ZPAQ_JIT_A64
+template<bool batch>
+void ZPAQL::enterCode(U32 input, const U8* next, U32 more, U32* read, U32* left) {
+  assert(bufptr>=0 && bufptr<outbuf.isize());
+  a64::VmFrame state{input,b,c,d,U32(f),U32(bufptr),reinterpret_cast<U8*>(&outbuf[0]),
+                     U32(outbuf.size()),0,next,more};
+  U32 unread=more+1;
+  U32 resume=0;
+  do {
+    resume=a64::invoke<a64::VmFunction>(rcode+4*resume,&state,&m[0],&h[0],&r[0]);
+    if constexpr (batch) {
+      // OUT may suspend repeatedly within the same input symbol. Commit
+      // exactly the consumed prefix before an exception or writer call.
+      assert(unread>=state.remaining);
+      const U32 used=unread-state.remaining;
+      *read+=used;
+      *left-=used;
+      unread=state.remaining;
+#ifdef ZPAQ_A64_TRACE
+      a64::trace::counts.p+=used;
+      a64::trace::counts.batched+=used;
+#endif
+    }
+#ifdef ZPAQ_A64_TRACE
+    if (header[6]==0) ++a64::trace::counts.pEntries;
+#endif
+    a=state.a; b=state.b; c=state.c; d=state.d; f=int(state.f);
+    pc=hbegin+int(state.pc);
+    bufptr=int(state.pos);
+    if (resume==a64::vmError) return err();
+    if (resume) {
+      assert(resume<U32(rcode_size/4) && bufptr==outbuf.isize());
+#ifdef ZPAQ_A64_TRACE
+      ++a64::trace::counts.flushes;
+#endif
+      flush(); // C++ errors propagate with the VM already committed at OUT.
+      state.pos=0;
+    }
+  } while (resume);
+  assert(!state.remaining);
+}
+
+void Decoder::runBatch(ZPAQL& output, U32 count) {
+  assert(count && count<=curr && count<=wpos-rpos && output.rcode);
+  const auto* data=reinterpret_cast<const U8*>(&buf[rpos]);
+  output.enterCode<true>(*data,data+1,count-1,&rpos,&curr);
+}
+#endif
+
 // Execute the ZPAQL code with input byte or -1 for EOF.
 // Use JIT code at rcode if available, or else create it.
 void ZPAQL::run(U32 input) {
@@ -1749,28 +1798,7 @@ void ZPAQL::run(U32 input) {
                  rcode_size,int(image.hit),m.size(),h.size());
 #endif
   }
-  if (rcode) {
-    assert(bufptr>=0 && bufptr<outbuf.isize());
-    a64::VmFrame state{input,b,c,d,U32(f),U32(bufptr),reinterpret_cast<U8*>(&outbuf[0]),
-                       U32(outbuf.size()),0};
-    U32 resume=0;
-    do {
-      resume=a64::invoke<a64::VmFunction>(rcode+4*resume,&state,&m[0],&h[0],&r[0]);
-      a=state.a; b=state.b; c=state.c; d=state.d; f=int(state.f);
-      pc=hbegin+int(state.pc);
-      bufptr=int(state.pos);
-      if (resume==a64::vmError) return err();
-      if (resume) {
-        assert(resume<U32(rcode_size/4) && bufptr==outbuf.isize());
-#ifdef ZPAQ_A64_TRACE
-        ++a64::trace::counts.flushes;
-#endif
-        flush(); // C++ errors propagate with the VM already committed at OUT.
-        state.pos=0;
-      }
-    } while (resume);
-    return;
-  }
+  if (rcode) return enterCode<false>(input,nullptr,0,nullptr,nullptr);
 #ifdef ZPAQ_A64_TRACE
   ++a64::trace::counts.fallback;
   ++(header[6] ? a64::trace::counts.hSlow : a64::trace::counts.pSlow);

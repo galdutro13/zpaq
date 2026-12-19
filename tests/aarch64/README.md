@@ -145,3 +145,14 @@ To compare the four ICM/ISSE training orders, build the library with
 isolates the general model. Vary `ZPAQ_A64_FUSION` independently over the
 same range (no fusion, encode, decode or both). Use matching definitions
 for the benchmark and add `ZPAQ_A64_EAGER` only for the two-entry control.
+
+### Buffered streams
+
+`batch.cpp` exercises exact and derived buffers, read requests split across
+16 and 64 KiB, limits within the four-byte frame header, pending bytes on
+failure, coupled reader and writer callbacks, consecutive segments, output
+suppression, an interior VM error and the ABI of a resumed batch. Compile
+with `ZPAQ_A64_VM_REGISTERS=1` and `ZPAQ_A64_VM_PASSES=127` to test the
+spill path. `trace.py` records actual PCOMP entries separately from logical
+input symbols, staged bytes and direct transfers. Multiple output flushes
+from a single symbol can require more than one native entry.

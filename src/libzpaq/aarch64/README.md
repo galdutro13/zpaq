@@ -214,3 +214,28 @@ prefix. C++ reconstructs the history index from that prefix before raising
 the same error as the scalar decoder. The optional general-history
 experiments (`ZPAQ_A64_HISTORY`, bit 0 packed lookup, bit 1 register
 forwarding) default to zero.
+
+## Buffered PCOMP and stored frames
+
+`ZPAQ_A64_NO_BATCH` switches off multi-symbol PCOMP. Normal postprocessor
+entries have a separate cache key and ABI version. After the first byte,
+HALT can consume another byte from the same bounded input span without
+returning to the host. All other VM registers persist. No batch crosses a
+refill, a frame header, the caller's requested length or a segment marker.
+
+The cursor lives in x17 and the number of following bytes in w16. Plans
+that use these registers for spills save the cursor in the frame at each
+iteration instead. A full OUT, an explicit VM error and the final HALT
+return the exact remaining count. C++ advances the decoder by the change
+in that count *before* calling the writer. Subsequent OUTs on the same
+input advance it by zero. The end marker still takes its own scalar call.
+
+The independent `ZPAQ_NATIVE_A64` path can bypass the 16 KiB input stage
+and a 64 KiB unmodeled output frame. It checks for distinct, exact
+`StringBuffer` objects, a disabled verification pass and preallocated
+space before writing a frame directly. A capacity or output-limit boundary
+retains all four header writes, the pending frame and the full logical
+read containing the next symbol. In the opposite direction only an
+immediately flushable 16 KiB chunk can bypass staging. When the exact
+output buffer throws, its pending bytes are copied back before propagating
+the exception. SHA1 observes the same bytes in the same order. `ZPAQ_A64_NO_STORE` disables these paths.

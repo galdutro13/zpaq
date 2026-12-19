@@ -1099,6 +1099,8 @@ private:
   enum class RunMode { singleStep, untilHalt };
   template<RunMode mode> int interpret();
   int execute();  // interpret 1 instruction, return 0 after HALT, else 1
+  template<bool batch>
+  void enterCode(U32 input, const U8* next, U32 more, U32* read, U32* left);
   void run0(U32 input);  // default run() if not JIT
   void div(U32 x) {if (x) a/=x; else a=0;}
   void mod(U32 x) {if (x) a%=x; else a=0;}
@@ -1253,6 +1255,7 @@ public:
 private:
   friend class Decompresser;
   bool copyUnmodeled(ZPAQL& output, int n, bool program);
+  void runBatch(ZPAQL& output, U32 count);
   U32 low, high;     // range
   U32 curr;          // last 4 bytes of archive or remaining bytes in subblock
   U32 rpos, wpos;    // read, write position in buf
@@ -1380,7 +1383,9 @@ private:
 
 //////////////////////// Compressor //////////////////////////
 
+class StringBuffer;
 class Compressor {
+  bool copyFrames(StringBuffer& source, StringBuffer& dest, int n);
 public:
   Compressor(): enc(z), in(0), state(INIT), verify(false) {}
   void setOutput(Writer* out) {enc.out=out;}
@@ -1419,6 +1424,11 @@ private:
 // which can be later read.
 class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
   friend class Encoder;  // Inspect bounds before a non-throwing byte loop.
+  friend class Compressor;
+  friend class Decoder;
+  bool fits(size_t n) const {
+    return al>=wpos && al-wpos>=n && limit>=wpos && limit-wpos>=n;
+  }
   unsigned char* p;  // allocated memory, not NUL terminated, may be NULL
   size_t al;         // number of bytes allocated, 0 iff p is NULL
   size_t wpos;       // index of next byte to write, wpos <= al

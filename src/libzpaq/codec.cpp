@@ -1,12 +1,14 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include <algorithm>
-#ifdef ZPAQ_JIT_A64
-#include "aarch64/comp.hpp"
+#if defined(ZPAQ_JIT_A64) || defined(ZPAQ_NATIVE_A64)
 #include <typeinfo>
+#endif
 #ifdef ZPAQ_A64_TRACE
 #include "aarch64/trace.hpp"
 #endif
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/comp.hpp"
 #ifndef ZPAQ_A64_FUSION
 #define ZPAQ_A64_FUSION 3
 #endif
@@ -221,14 +223,53 @@ bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
     int count=std::min(curr, wpos-rpos);
     if (n>0) count=std::min(count, n);
     if (program) {
-      // Advance before each call, since PCOMP can invoke the output writer.
+      // The first symbol may still need to bind the program. Continue
+      // from the next byte, never past the buffered part or the caller's n.
       for (int i=0; i<count; ++i) {
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_NO_BATCH)
+        if (output.rcode && count-i>1) {
+          runBatch(output,U32(count-i));
+          break;
+        }
+#endif
         --curr;
         output.run(U8(buf[rpos++]));
       }
     }
     else {
       count=std::min(count, output.outbuf.isize()-output.bufptr);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_STORE)
+      // Only a complete flush from an empty buffer can bypass the copy.
+      // A growing StringBuffer can still throw on allocation or at its limit.
+      // Commit the usual cursor first, restore pending bytes on failure.
+      if (!output.bufptr && count==output.outbuf.isize() && output.output && in &&
+          typeid(*output.output)==typeid(StringBuffer) && typeid(*in)==typeid(StringBuffer)) {
+        auto& dest=*static_cast<StringBuffer*>(output.output);
+        if (static_cast<StringBuffer*>(in)!=&dest) {
+          const char* bytes=&buf[rpos];
+          rpos+=count;
+          curr-=count;
+          output.bufptr=count;
+          try {
+            dest.write(bytes,count);
+          }
+          catch (...) {
+            memcpy(&output.outbuf[0],bytes,count);
+            throw;
+          }
+          if (output.sha1) output.sha1->write(bytes,count);
+          output.bufptr=0;
+#ifdef ZPAQ_A64_TRACE
+          a64::trace::counts.writeDirect+=count;
+#endif
+          if (n>0) n-=count;
+          continue;
+        }
+      }
+#endif
+#ifdef ZPAQ_A64_TRACE
+      a64::trace::counts.outputBuffers+=count;
+#endif
       memcpy(&output.outbuf[output.bufptr], &buf[rpos], count);
       rpos+=count;
       curr-=count;
@@ -540,7 +581,7 @@ void Encoder::compress(int c) {
         // Direct writes are legal only when no allocation, output limit or
         // application callback can intervene at any of the eight bits.
         if (dest.limit>=dest.wpos && dest.limit-dest.wpos>=32 &&
-            pr.bindByte(a64::encodeByte) && dest.al-dest.wpos>=32) {
+            pr.bindByte(a64::encodeByte) && dest.al>=dest.wpos && dest.al-dest.wpos>=32) {
           U8* bytes=dest.p+dest.wpos;
           a64::RangeFrame frame{pr.st.ns,pr.dt,low,high,U32(c),nullptr};
           const int result=a64::invoke<a64::ByteFunction>(pr.pcode+a64::encodeOffset,

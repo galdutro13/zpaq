@@ -1,6 +1,13 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include <span>
+#ifdef ZPAQ_NATIVE_A64
+#include <algorithm>
+#include <typeinfo>
+#endif
+#ifdef ZPAQ_A64_TRACE
+#include "aarch64/trace.hpp"
+#endif
 
 namespace libzpaq {
 
@@ -164,12 +171,67 @@ void Compressor::postProcess(const char* pcomp, int len) {
   state=SEG2;
 }
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_STORE)
+// The reader and writer have exact types and own distinct buffers. A read
+// spans up to 16 KiB, a frame 64 KiB. A full frame is written only on the
+// following byte, even when the caller supplies an exact multiple of 64 KiB.
+bool Compressor::copyFrames(StringBuffer& src, StringBuffer& dst, int n) {
+  constexpr size_t frame=1<<16, chunk=1<<14;
+  assert(src.rpos<=src.wpos && src.wpos<=src.al);
+  const size_t begin=src.rpos;
+  const size_t count=n<0 ? src.remaining() : std::min(size_t(n),src.remaining());
+  size_t i=0;
+  while (i<count) {
+    const size_t space=frame-enc.low;
+    const char* bytes=src.c_str()+begin+i;
+    if (count-i<=space) {
+      src.rpos=begin+count;
+      enc.fillUnmodeled(bytes,int(count-i));
+      break;
+    }
+    // The next byte causes a flush. Commit the complete read containing
+    // that byte before a possibly failing put() or allocation.
+    const size_t at=i+space;
+    src.rpos=begin+std::min(count,(at/chunk+1)*chunk);
+    if (dst.fits(frame+4)) {
+      dst.put(0); dst.put(1); dst.put(0); dst.put(0);
+      if (enc.low) dst.write(&enc.buf[0],int(enc.low));
+      if (space) dst.write(bytes,int(space));
+      enc.low=0;
+      i=at;
+#ifdef ZPAQ_A64_TRACE
+      a64::trace::counts.writeDirect+=space;
+#endif
+    }
+    else {
+      // Preserve the full pending buffer and the exact write on error.
+      if (space) enc.fillUnmodeled(bytes,int(space));
+      enc.compress(U8(bytes[space]));
+      i=at+1;
+    }
+  }
+#ifdef ZPAQ_A64_TRACE
+  a64::trace::counts.readDirect+=count;
+#endif
+  return n>=0 && count==size_t(n);
+}
+#endif
+
 // Compress n bytes, or to EOF if n < 0
 bool Compressor::compress(int n) {
   if (state==SEG1)
     postProcess();
   assert(state==SEG2);
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_STORE)
+  if (n && !verify && !enc.pr.isModeled() && in && enc.out &&
+      typeid(*in)==typeid(StringBuffer) && typeid(*enc.out)==typeid(StringBuffer)) {
+    auto& src=*static_cast<StringBuffer*>(in);
+    auto& dst=*static_cast<StringBuffer*>(enc.out);
+    if (&src!=&dst && enc.buf.size()==65536 && enc.low<=65536 && src.wpos<=src.al)
+      return copyFrames(src,dst,n);
+  }
+#endif
   const int BUFSIZE=1<<14;
   char buf[BUFSIZE];  // input buffer
   while (n) {
@@ -179,7 +241,19 @@ bool Compressor::compress(int n) {
     if (nr<0 || nr>BUFSIZE || nr>nbuf) error("invalid read size");
     if (nr<=0) return false;
     if (n>=0) n-=nr;
+#ifdef ZPAQ_A64_TRACE
+    a64::trace::counts.inputBuffers+=nr;
+#endif
     const int stored=verify ? 0 : enc.fillUnmodeled(buf, nr);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_STORE)
+    // The first overflow byte may invoke a writer. The rest still fits
+    // into the new frame, including for a short read from an LZ stream.
+    if (stored<nr && !verify && !enc.pr.isModeled()) {
+      enc.compress(U8(buf[stored]));
+      if (stored+1<nr) enc.fillUnmodeled(buf+stored+1,nr-stored-1);
+      continue;
+    }
+#endif
     for (int i=stored; i<nr; ++i) {
       int ch=U8(buf[i]);
       enc.compress(ch);

@@ -138,6 +138,7 @@ Words compile(const ssa::Plan& plan, ssa::Stats* result = nullptr) {
   check(mb <= 32 && hb <= 32, Rejection::program);
   const auto& graph = plan.graph;
   auto stats = plan.stats;
+  liveCursor = batch && !stats.stackBlocks;
   hasOutput = graph.outputs != 0;
   std::vector<Label> labels;
   labels.reserve(plan.blocks.size());
@@ -179,7 +180,7 @@ Words compile(const ssa::Plan& plan, ssa::Stats* result = nullptr) {
         out(tail.pc + 1);
         break;
       case K::halt:
-        halt(tail.pc + 1);
+        halt(tail.pc + 1, labels[0]);
         break;
       case K::trap:
         save(tail.pc + 1);

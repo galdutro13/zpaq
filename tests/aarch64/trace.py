@@ -60,6 +60,11 @@ def collect(work, trace, dest, levels):
                     h, p, bits, batched, slow, fused = map(int, counters)
                     deferred = get("deferred")
                     (extra,) = get("extra")
+                    bulk = get("bulk")
+                    if bulk:
+                        pe, direct_in, direct_out, in_buf, out_buf = map(int, bulk[0])
+                    else:
+                        pe = direct_in = direct_out = in_buf = out_buf = 0
                     hs, ps, cs, flushes = map(int, extra)
                     vm = get("vm")
                     comp = get("comp")
@@ -98,9 +103,19 @@ def collect(work, trace, dest, levels):
                             "COMP_deferred": int(deferred[0][2])
                             if deferred and len(deferred[0]) > 2
                             else 0,
-                            "vm_entries": h + p - hs - ps - sum(map(int, deferred[0][:2])) + flushes
-                            if deferred
-                            else h + p - hs - ps + flushes,
+                            "P_entries": pe,
+                            "direct_read_bytes": direct_in,
+                            "direct_write_bytes": direct_out,
+                            "staged_input_bytes": in_buf,
+                            "staged_output_bytes": out_buf,
+                            "vm_entries": h - hs - int(deferred[0][0]) + pe
+                            if bulk and deferred
+                            else h
+                            + p
+                            - hs
+                            - ps
+                            + flushes
+                            - (sum(map(int, deferred[0][:2])) if deferred else 0),
                             "max_components": max([int(x[0]) for x in comp] + [0]),
                             "unique_code_bytes": code,
                             "hits": sum(int(x[1]) for x in events),
