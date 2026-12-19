@@ -7,7 +7,7 @@ A64_FLAGS = $(if $(filter 1,$(A64_JIT)),-DZPAQ_JIT_A64) \
             $(if $(filter 1,$(A64_NATIVE)),-DZPAQ_NATIVE_A64)
 A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/libzpaq.a \
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
-A64_TESTS = reference bytes batch digest stored
+A64_TESTS = reference bytes batch digest stored scan
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
 A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec policy
 $(BUILD)/a64-reference: A64_TEST_FLAGS += -DEXPECT_PCOMP

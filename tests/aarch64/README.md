@@ -202,3 +202,16 @@ methods, BWT and E8E9. `--steps` builds a separate instrumented transform
 using the same variant definitions. It checks the complete search trace
 and transformed output against A at different read sizes. None of those
 instrumented objects are linked into the timed executables.
+
+Run the multi-file CLI comparison with a new CSV path. It covers initial
+creation, a no-op update and an update with changed contents and names.
+Each side runs with 1, 4 and 8 threads. The comparison reads every new
+archive back, compares the bytes and listing, then checks restored file
+contents, timestamps and permissions. The in-process scan observer also
+compares every rolling hash, prediction table and first cut at span
+boundaries with the scalar recurrence. Define `ZPAQ_A64_NO_SCAN` to
+disable this native optimization independently.
+
+```sh
+python3 "$t/workloads.py" "$w/bin" "$w/workloads.csv" B C D
+```

@@ -7,7 +7,11 @@
 #include "archive/selection.h"
 #include "archive/progress.h"
 #include "platform/encoding.h"
+#include <algorithm>
 #include <array>
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+#include "archive/fragment_scan.h"
+#endif
 #include <span>
 
 namespace zpaq {
@@ -120,6 +124,14 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
               break;
             }
           }
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+          const size_t count=std::min<size_t>(unread.size(),update.maxFragment-sz);
+          const size_t take=fragment_scan::scan(unread.first(count),sz,
+              update.minFragment,threshold,h,c1,hits,o1);
+          memcpy(&fragbuf[sz],unread.data(),take);
+          sz+=take;
+          unread=unread.subspan(take);
+#else
           const unsigned c=unread.front();
           unread=unread.subspan(1);
           const bool predicted=c==o1[c1];
@@ -129,6 +141,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
           c1=c;
           sha1.put(c);
           fragbuf[sz++]=c;
+#endif
           if (sz>=update.maxFragment || (h<threshold && sz>=update.minFragment))
             break;
         }
@@ -136,6 +149,9 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         total_done+=sz;
 
         // Look for matching fragment
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+        sha1.write(&fragbuf[0],sz);
+#endif
         assert(uint64_t(sz)==sha1.usize());
         memcpy(sha1result, sha1.result(), 20);
         htptr=htinv.find(sha1result);
