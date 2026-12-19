@@ -282,8 +282,12 @@ static void trap() {
     a.rcode_size = -1;
     auto code = observe([&] { return left.copyUnmodeled(a, 4096, true); });
     compare(code, observe([&] { return right.copyUnmodeled(b, 4096, true); }), "trap");
-    require(code != "more" && code != "end" && right.rpos == U32(at + 1) && b.rcode,
-            "trap not taken");
+    require(code != "more" && code != "end" && right.rpos == U32(at + 1), "trap not taken");
+#if ZPAQ_A64_POLICY == 0
+    require(!b.rcode && b.rcode_size == -1, "interpreter policy published code");
+#else
+    require(b.rcode != nullptr, "missing native trap");
+#endif
     sameDecoder(left, right);
     sameVM(a, b);
   }
@@ -294,6 +298,14 @@ static void abi() {
   ZPAQL z;
   program(z, {57, 1, 57, 56, 0}, true);
   z.run(5);
+#if ZPAQ_A64_POLICY == 0
+  // The interpreter has no executable entry point to call through the ABI shim.
+  require(!z.rcode && z.rcode_size == -1 && z.bufptr == 2 && z.outbuf[0] == 5 &&
+              z.outbuf[1] == 6,
+          "interpreter continuation");
+  std::puts("interpreter PCOMP output without a native entry OK");
+  return;
+#endif
   std::array<U8, 4096> in{}, out{};
   for (auto& v : in) v = U8(gen());
   jit::VmFrame state{in[0], 1, 2, 3, 1, 0, out.data(), U32(out.size()), 0, in.data() + 1, 2047};
