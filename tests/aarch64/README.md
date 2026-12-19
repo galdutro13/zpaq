@@ -531,3 +531,16 @@ position encoding and tie-breaking rules remain shared. Define
 Compare the two builds with `lz.py --steps --extended --prefixes`.
 Test the numeric method and nearby explicit parameters, including
 different block exponents, table sizes and match lengths.
+
+### Validated stored blocks on SME2
+
+With native routines enabled, the host can transfer a completely parsed
+stored segment of at least 384 KiB in one streaming region. It requires
+a positive runtime feature check and a compiler supporting the local
+SME2 target. No other routine changes instruction set. Define
+`ZPAQ_A64_NO_STREAMING` to force the regular frame copies. The streaming
+observer checks tails from 0 through 2113 bytes at protected page boundaries,
+including a marker-only first frame, and concurrent initial transfers
+with eight workers on both sides of the threshold. The data, frame headers
+and output guards must remain exact. A build without SME2 support still
+checks the fallback. The observer prints which path actually ran.

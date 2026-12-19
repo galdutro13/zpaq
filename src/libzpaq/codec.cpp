@@ -5,7 +5,7 @@
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
 #include "aarch64/growth.hpp"
 #ifndef ZPAQ_A64_NO_BLOCK
-#include "aarch64/stored.hpp"
+#include "aarch64/streaming.hpp"
 #endif
 #endif
 #if defined(ZPAQ_JIT_A64) || defined(ZPAQ_NATIVE_A64)
@@ -836,8 +836,9 @@ bool Decoder::forwardBlock(Reader* in, Writer* out) {
   if (!block.parse(src.p+src.rpos,src.remaining()) ||
       block.bytes>dst.limit-dst.wpos || !block.bytes) return false;
   if (!reserveOutput(dst,block.bytes,ZPAQL::outputChunk)) return false;
-  block.copy(dst.p+dst.wpos);
+  [[maybe_unused]] const bool streamed=a64::transfer(block,dst.p+dst.wpos);
 #ifdef ZPAQ_A64_TRACE
+  if (streamed) a64::trace::counts.stream+=block.bytes;
   a64::trace::counts.readDirect+=src.remaining();
   a64::trace::counts.writeDirect+=block.bytes;
 #endif
