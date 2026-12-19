@@ -281,7 +281,7 @@ void LZBuffer::fillLz() {
     step=0;
     for (unsigned j=0; j<span && n-i>j+minMatchBoth; ++j) {
       future[j]=look=nextKey(look,i+j);
-      __builtin_prefetch(&ht[look],0,2);
+      __builtin_prefetch(&ht[look],1,3);
     }
   };
   if constexpr (prefetch) restart();
@@ -436,7 +436,7 @@ void LZBuffer::fillLz() {
             h1=future[step];
             if (n-i>span+minMatchBoth) {
               future[step]=look=nextKey(look,i+span);
-              __builtin_prefetch(&ht[look],0,2);
+              __builtin_prefetch(&ht[look],1,3);
             }
             step=(step+1)&(span-1);
           }
@@ -447,6 +447,30 @@ void LZBuffer::fillLz() {
         ++i;
       }
     }
+
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH) && !defined(ZPAQ_A64_NO_LZ_RUN)
+    // Continue only while the eight tags prove a literal. Each
+    // position is inserted before testing the next one, as above.
+    if constexpr (prefetch) {
+      if (lit>=8 && htsize>=8) {
+        // No candidate means bp=0, bscore=0 and blen=minMatch-1.
+        while (lit<maxLiteral && n-i>span+minMatchBoth) {
+          const auto tag=in[i+3]&mask;
+          const auto* row=&ht[h1&~7u];
+          if (!a64::lz::noCandidate(row, tag, mask)) break;
+          // An empty search still updates the index.
+          const unsigned ih=((i*1234547)>>19)&bucket;
+          ht[h1^ih]=(i<<checkbits)|tag;
+          h1=future[step];
+          future[step]=look=nextKey(look,i+span);
+          __builtin_prefetch(&ht[look],1,3);
+          step=(step+1)&(span-1);
+          ++i;
+          ++lit;
+        }
+      }
+    }
+#endif
 
     // Write long literals to keep buf from filling up
     if (lit>=maxLiteral)

@@ -23,6 +23,7 @@ static unsigned permutations() {
             row[salt ^ k] = (k << bits) | (tag ^ unsigned(!((which >> k) & 1)));
           const auto found = lz::candidates(row, salt + 304, tag, mask);
           require(which == found, "bucket contents or tie order");
+          require(lz::noCandidate(row, tag, mask) == !which, "empty row");
           ++count;
         }
       }

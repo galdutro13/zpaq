@@ -261,3 +261,10 @@ the specialized eight-entry search. Rebuild in separate directories and
 use the paired protocol for each comparison. The prefetch queue stores
 only addresses. It is restarted after long matches and never speculates
 on future table contents.
+
+During a run of literals, a separate NEON mask can prove that no tag
+matches. The loop still inserts each position, stops at the flush bound
+and returns to the full search on the first possible match. The search
+observer records those empty steps too. Use `ZPAQ_A64_NO_LZ_RUN` to
+disable just the shortcut. The prefetcher requests the line for writing
+since every eligible position updates its bucket.

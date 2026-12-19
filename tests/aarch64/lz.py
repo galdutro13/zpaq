@@ -34,6 +34,8 @@ def build(root, v, out):
     work = out / v
     work.mkdir()
     code = (src / "src/libzpaq/transforms.cpp").read_text()
+    empty = "// An empty search still updates the index."
+    code = code.replace(empty, "observeSearch(i,0,minMatch-1,0,lit,0);")
     mark = "const unsigned off=i-bp;"
     check(code.count(mark) == 1, "search hook")
     (work / "trace-transforms.inc").write_text(

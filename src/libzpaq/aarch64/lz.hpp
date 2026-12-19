@@ -46,6 +46,16 @@ inline unsigned candidates(const unsigned* row, unsigned key, unsigned tag, unsi
       vorrq_u32(vandq_u32(lo, vld1q_u32(weights)), vandq_u32(hi, vld1q_u32(weights + 4))));
 }
 
+// In a literal run we only need to know whether a detailed search
+// is necessary. A matching zero slot is a conservative false positive.
+inline bool noCandidate(const unsigned* row, unsigned tag, unsigned mask) {
+  const auto filter = vdupq_n_u32(mask);
+  const auto seek = vdupq_n_u32(tag);
+  const auto lo = vceqq_u32(vandq_u32(vld1q_u32(row), filter), seek);
+  const auto hi = vceqq_u32(vandq_u32(vld1q_u32(row + 4), filter), seek);
+  return vmaxvq_u32(vorrq_u32(lo, hi)) == 0;
+}
+
 // The first five bits of a match encode its distance class. Precompute
 // only the length-dependent bits of the interleaved gamma code for short
 // matches. Longer matches still use the full variable-length writer.
