@@ -55,6 +55,9 @@ using ByteFunction = int (*)(Component*, int*, Word*, RangeFrame*, Byte*, U16*, 
 enum class MixKernel { scalar, neon, dual, automatic };
 struct ModelOptions {
   Word fusion = 0, early = 0;
+  constexpr bool valid() const noexcept {
+    return fusion <= 3 && early <= 3 && history <= 3 && Word(mix) <= Word(MixKernel::automatic);
+  }
 #ifdef ZPAQ_A64_DUO
   bool pair = bool(ZPAQ_A64_DUO);
 #else
@@ -365,8 +368,7 @@ class ModelCompiler final : private Fragments {
   explicit ModelCompiler(ModelOptions opts = {}) : options(opts) {}
   Words build(ModelBytes model, int& updateOffset) {
     const ModelPlan layout(model);
-    check(bool(layout) && options.fusion <= 3 && options.early <= 3 && options.history <= 3,
-          Rejection::program);
+    check(bool(layout) && options.valid(), Rejection::program);
     const Word n = layout.count;
     reserve(n * 64 + 32, 10, 10);
     if (!options.fusion) {
@@ -410,6 +412,9 @@ inline Target modelTarget(ModelOptions options) noexcept {
   Target t{EntryKind::predictor};
   t.options = Word(options.mix) | (Word(options.vectorTail) << 4) | (Word(options.immediate) << 5);
   t.options |= options.history << 6;
+  // A paired model or early training can already set the CPU feature
+  // bit. Distinguish the separate request to use CSSC for MIX clamps.
+  t.options |= Word(options.cssc) << 9;
   if (options.fusion && options.pair && hasCssc()) {
     t.options |= 256;
     t.isa |= 2;
@@ -424,6 +429,12 @@ inline Target modelTarget(ModelOptions options) noexcept {
 }
 inline Image compileModel(ModelBytes model, ModelOptions options = {},
                           CacheReport* report = nullptr) noexcept {
+  // Check before packing. Invalid option bits must not alias valid keys
+  // and bypass the compiler's own check through an existing cache hit.
+  if (!options.valid()) {
+    if (report) *report = {Decline::build};
+    return {};
+  }
   try {
     return bindCode(
         {modelTarget(options), {}, model},

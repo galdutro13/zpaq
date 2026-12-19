@@ -3,6 +3,7 @@
 #include "libzpaq/aarch64/vm.hpp"
 #include "libzpaq/aarch64/comp.hpp"
 #include <barrier>
+#include <set>
 #include <exception>
 #include <thread>
 #include <sys/resource.h>
@@ -21,6 +22,79 @@ static long rss() {
   rusage r{};
   getrusage(RUSAGE_SELF, &r);
   return r.ru_maxrss;
+}
+
+static void modelKeys() {
+  using jit::Word;
+  std::set<std::array<Word, 4>> keys;
+  // Omit inactive parameters. Branch selection only affects decoding,
+  // and the matched pair is never selected outside a fused CSSC entry.
+  for (Word mode = 0; mode <= 3; ++mode)
+    for (Word mix = 0; mix <= Word(jit::MixKernel::automatic); ++mix)
+      for (Word early = 0; early < 4; ++early)
+        for (Word history = 0; history < 4; ++history)
+          for (Word flags = 0; flags < 32; ++flags) {
+            jit::ModelOptions o;
+            o.fusion = mode;
+            o.early = early;
+            o.history = history;
+            o.mix = jit::MixKernel(mix);
+            o.vectorTail = bool(flags & 1);
+            o.immediate = bool(flags & 2);
+            o.cssc = bool(flags & 4);
+            o.pair = bool(flags & 8);
+            o.branchDecode = bool(flags & 16);
+            if ((o.pair && (!mode || !jit::hasCssc())) ||
+                (o.branchDecode && !(mode & jit::decodeByte)))
+              continue;
+            auto id = jit::modelTarget(o);
+            require(keys.insert({Word(id.entry), id.isa, id.options, id.fusion}).second,
+                    "two COMP policies have the same key");
+          }
+
+  Bytes header{2, CONS, 128, MIX, 8, 0, 1, 24, 255, 0};
+  jit::ModelOptions o;
+  o.fusion = 3;
+  o.early = 1;
+  o.history = 0;
+  o.mix = jit::MixKernel::scalar;
+  o.pair = true;
+  o.branchDecode = true;
+  o.cssc = false;
+  o.vectorTail = true;
+  const auto base = jit::compileModel(header, o);
+  require(bool(base), "cache COMP control");
+  auto other = o;
+  other.cssc = true;
+  const auto specialized = jit::compileModel(header, other);
+  require(bool(specialized), "cache COMP CSSC");
+  if (jit::hasCssc()) {
+    require(
+        base.start != specialized.start && (base.bytes != specialized.bytes ||
+                                            std::memcmp(base.start, specialized.start, base.bytes)),
+        "shared image for distinct MIX instructions");
+  }
+  for (int field = 0; field < 4; ++field) {
+    auto bad = o;
+    // Deliberately overlap the bit fields used to pack a valid key.
+    if (field == 0) {
+      bad.fusion = 7;
+      bad.early = 0;
+    }
+    if (field == 1) {
+      bad.early = 5;
+      bad.branchDecode = false;
+    }
+    if (field == 2) bad.history = 1u << 26;
+    if (field == 3) {
+      bad.mix = jit::MixKernel(16);
+      bad.vectorTail = false;
+    }
+    jit::CacheReport info;
+    require(!jit::compileModel(header, bad, &info) && info.reason == jit::Decline::build,
+            "invalid option reused cached image");
+  }
+  std::printf("COMP cache policies=%zu distinct, 4 invalid policies rejected OK\n", keys.size());
 }
 
 static void collisions() {
@@ -361,9 +435,10 @@ int main(int argc, char** argv) try {
     rebind(std::stoi(argv[2]), std::stoi(argv[3]));
   else if (mode == "stress" && argc == 3)
     stress(std::stoi(argv[2]));
-  else if (mode == "collision")
+  else if (mode == "collision") {
     collisions();
-  else if (mode == "workers") {
+    modelKeys();
+  } else if (mode == "workers") {
     require(argc == 4, "workers count distinct");
     require(std::stoi(argv[2]) >= 1 && std::stoi(argv[2]) <= 8, "worker bounds");
     for (int k = 0; k < 3; ++k) concurrent(std::stoi(argv[2]), std::stoi(argv[3]), k);
