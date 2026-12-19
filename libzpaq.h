@@ -1205,8 +1205,10 @@ private:
     assert(y==0 || y==1);
     U32& pn=cr.cm(cr.cxt);
     U32 count=pn&0x3ff;
-    int error=y*32767-(cr.cm(cr.cxt)>>17);
-    pn+=(error*dt[count]&-1024)+(count<cr.limit);
+    // A zero count limit can keep dt[0] active even at extreme
+    // probabilities. The packed update uses the low 32 product bits.
+    const U32 error=U32(y)*32767-(pn>>17);
+    pn+=(error*U32(dt[count])&~U32(1023))+(count<cr.limit);
   }
 
   // x -> floor(32768/(1+exp(-x/64)))

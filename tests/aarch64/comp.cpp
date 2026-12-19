@@ -114,6 +114,38 @@ static void collisions() {
           }
   std::printf("ICM/ISSE %d hits/collisions/ties, first and fifth bits OK\n", count);
 }
+// With limit zero the very second bit can overflow a signed product.
+// Use a 64-bit sum and round to packed units, independent of the JIT mask.
+static void zeroCount() {
+  for (int first : {0, 1}) {
+    Pair p("comp 0 0 0 0 1 0 cm 0 0 hcomp halt end");
+    p.step(first);
+    compare(p.a.comp[0].cm[0], first ? 0xd553a800u : 0x2aab0000u, "CM first bit");
+    p.step(1 - first);
+    compare(p.a.comp[0].cm[0], first ? 0x471d8800u : 0xb8e27000u, "CM opposite bit");
+  }
+  Pair p("comp 0 0 0 0 3 0 const 128 1 cm 0 0 2 sse 0 0 0 0 hcomp halt end");
+  for (U32 q = 0; q < 32768; ++q) {
+    for (int bit : {0, 1}) {
+      const U32 start = (q << 17) | ((q & 127u) << 10);
+      for (auto* pr : {&p.a, &p.b}) {
+        pr->c8 = pr->hmap4 = 1;
+        pr->comp[1].cm[0] = start;
+        std::fill_n(&pr->comp[2].cm[0], 32, start);
+      }
+      p.predict();
+      const auto index = p.a.comp[2].cxt;
+      const auto error = std::int64_t(bit) * 32767 - q;
+      const auto sum = std::int64_t(start) + error * 87380;
+      const U32 expected = U32(sum / 1024 * 1024);
+      p.train(bit);
+      compare(p.a.comp[1].cm[0], expected, "CM packed update");
+      compare(p.a.comp[2].cm(index), expected, "SSE packed update");
+    }
+  }
+  std::puts("CM/SSE zero count, both bit orders and 65536 packed updates each OK");
+}
+
 static void bounds() {
   for (int limit : {0, 1, 17, 255}) {
     Pair p("comp 0 0 0 0 3 0 const 88 1 cm 0 " + std::to_string(limit) + " 2 sse 0 0 0 " +
@@ -292,6 +324,7 @@ int main(int argc, char** argv) {
   disabled = argc == 2 && std::string(argv[1]) == "--denied";
   regression();
   collisions();
+  zeroCount();
   bounds();
   limits();
   promotion();
