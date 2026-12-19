@@ -33,8 +33,43 @@ inline bool hasCssc() noexcept {
   return supported;
 #endif
 }
+// The low two bits of a bound predictor's aligned update offset advertise
+// the presence of the byte entries. A rejected extension is tried only once.
+inline constexpr Word encodeByte = 1, decodeByte = 2;
+inline constexpr int noExtension = 1 << 30;
+inline constexpr int updateMask = 0x3ffffffc;
+inline constexpr int encodeOffset = 4, decodeOffset = 8;
+inline constexpr Word earlyIcm = 1, earlyIsse = 2;
+struct RangeFrame {
+  Byte* ns;
+  int* dt;
+  Word low, high, current;
+  Byte* next;
+  Word prefix = 1, history = 1;
+};
+static_assert(offsetof(RangeFrame, dt) == 8 && offsetof(RangeFrame, low) == 16 &&
+              offsetof(RangeFrame, high) == 20 && offsetof(RangeFrame, current) == 24 &&
+              offsetof(RangeFrame, next) == 32 && offsetof(RangeFrame, prefix) == 40 &&
+              offsetof(RangeFrame, history) == 44);
+using ByteFunction = int (*)(Component*, int*, Word*, RangeFrame*, Byte*, U16*, short*, int*);
 enum class MixKernel { scalar, neon, dual, automatic };
 struct ModelOptions {
+  Word fusion = 0, early = 0;
+#ifdef ZPAQ_A64_DUO
+  bool pair = bool(ZPAQ_A64_DUO);
+#else
+  bool pair = true;
+#endif
+#ifdef ZPAQ_A64_DEC_BRANCH
+  bool branchDecode = bool(ZPAQ_A64_DEC_BRANCH);
+#else
+  bool branchDecode = true;
+#endif
+#ifdef ZPAQ_A64_HISTORY
+  Word history = ZPAQ_A64_HISTORY;
+#else
+  Word history = 0;
+#endif
 #ifdef ZPAQ_A64_MIX_SCALAR
   MixKernel mix = MixKernel::scalar;
 #elif defined(ZPAQ_A64_MIX_NEON)
@@ -210,36 +245,163 @@ class ModelCompiler final : private Fragments {
     }
   }
 
- public:
-  explicit ModelCompiler(ModelOptions opts = {}) : options(opts) {}
-  Words build(ModelBytes model, int& updateOffset) {
-    const ModelPlan layout(model);
-    check(bool(layout), Rejection::program);
-    const Word n = layout.count;
-    reserve(n * 64 + 32, 1, 1);
+  void predictBody(ModelBytes model, const ModelPlan& layout, Word early) {
     auto part = [&](Word index) { return model.data() + layout.offsets[index]; };
     if (layout.history) {
-      // Only the first and fifth bit require new ICM/ISSE rows. Data tables
-      // belong to individual components, so all row selections can go first.
+      // Only the first and fifth bits select new history rows.
       predictStart();
       auto afterRows = label();
       b(Cond::ne, afterRows);
-      for (i = 0; i < n; ++i) {
+      for (i = 0; i < layout.count; ++i) {
         auto p = part(i);
         if (*p == ICM || *p == ISSE) {
           rowbits = p[1] + 2;
-          findRow();
+          if (options.history & 1)
+            findPacked();
+          else
+            findRow();
         }
       }
       bind(afterRows);
     }
-    for (i = 0; i < n; ++i) component(part(i), false);
-    i = n - 1;
+    if (early) knownTarget();
+    for (i = 0; i < layout.count; ++i) {
+      auto p = part(i);
+      if (*p == ICM && (early & earlyIcm)) {
+        hist();
+        knownHistory();
+        knownIcm();
+      } else if (*p == ISSE && ((early & earlyIsse) || ((options.history & 2) && hasCssc()))) {
+        j = p[2];
+        const bool consecutive = i && *part(i - 1) == ISSE;
+        // w10 holds p[i-1] after either history predictor. Keep it alive
+        // through the table lookup instead of a store-to-load dependency.
+        if ((options.history & 2) && i && j == i - 1 && (consecutive || *part(i - 1) == ICM))
+          carry();
+        else
+          loadPrev();
+        hist();
+        if (early & earlyIsse) {
+          knownHistory();
+          if (hasCssc())
+            knownIsseCssc();
+          else
+            knownIsse();
+        } else {
+          if (!consecutive) predBounds();
+          isseChain();
+        }
+      } else
+        component(p, false);
+    }
+    i = layout.count - 1;
+  }
+  void trainBody(ModelBytes model, const ModelPlan& layout, Word early) {
+    updateStart();
+    for (i = 0; i < layout.count; ++i) {
+      auto p = model.data() + layout.offsets[i];
+      if ((*p == ICM && (early & earlyIcm)) || (*p == ISSE && (early & earlyIsse))) continue;
+      if (*p == ISSE && (options.history & 2) && hasCssc()) {
+        j = p[2];
+        updateHist();
+        if (!i || model[layout.offsets[i - 1]] != ISSE) trainBounds();
+        isseShort();
+      } else
+        component(p, true);
+    }
+  }
+  void splitRange(bool decode) {
+    if (decode) {
+      fastDecRange();
+      if (options.branchDecode)
+        decodeBranch();
+      else
+        decodeSelect();
+      decodeRead();
+    } else
+      fastEncRange();
+  }
+  void byteBody(ModelBytes model, const ModelPlan& layout, bool decode) {
+    const Word early = decode ? 0 : options.early;
+    fastStart();
+    if (options.pair && hasCssc() && layout.count == 2 && model[layout.offsets[0]] == ICM &&
+        model[layout.offsets[1]] == ISSE && model[layout.offsets[1] + 2] == 0) {
+      pairStart();
+      auto outer = label(), inner = label();
+      bind(outer);
+      pairNibble();
+      i = 0;
+      rowbits = model[layout.offsets[0] + 1] + 2;
+      findPacked();
+      pairFirst();
+      i = 1;
+      rowbits = model[layout.offsets[1] + 1] + 2;
+      findPacked();
+      pairSecond();
+      bind(inner);
+      pairPred();
+      splitRange(decode);
+      pairTrain();
+      b(Cond::lo, inner);
+      pairNext();
+      b(Cond::lo, outer);
+      fastEnd();
+      return;
+    }
+    auto again = label();
+    bind(again);
+    fastBit();
+    predictBody(model, layout, early);
+    fastProb();
+    splitRange(decode);
+    fastTrain();
+    trainBody(model, layout, early);
+    fastLoop();
+    b(Cond::lo, again);
+    fastEnd();
+  }
+
+ public:
+  explicit ModelCompiler(ModelOptions opts = {}) : options(opts) {}
+  Words build(ModelBytes model, int& updateOffset) {
+    const ModelPlan layout(model);
+    check(bool(layout) && options.fusion <= 3 && options.early <= 3 && options.history <= 3,
+          Rejection::program);
+    const Word n = layout.count;
+    reserve(n * 64 + 32, 10, 10);
+    if (!options.fusion) {
+      predictBody(model, layout, 0);
+      predictEnd();
+      updateOffset = int(size() * sizeof(Word));
+      trainBody(model, layout, 0);
+      updateEnd();
+      return finish();
+    }
+    // The generic entries remain usable for short buffers and observable I/O.
+    const auto predict = label(), encoder = label(), decoder = label();
+    b(predict);
+    if (options.fusion & encodeByte)
+      b(encoder);
+    else
+      b(predict);
+    if (options.fusion & decodeByte)
+      b(decoder);
+    else
+      b(predict);
+    bind(predict);
+    predictBody(model, layout, 0);
     predictEnd();
     updateOffset = int(size() * sizeof(Word));
-    updateStart();
-    for (i = 0; i < n; ++i) component(part(i), true);
+    trainBody(model, layout, 0);
     updateEnd();
+    if (options.fusion & encodeByte) {
+      bind(encoder);
+      byteBody(model, layout, false);
+    }
+    if (options.fusion & decodeByte) {
+      bind(decoder);
+      byteBody(model, layout, true);
+    }
     return finish();
   }
 };
@@ -247,7 +409,17 @@ class ModelCompiler final : private Fragments {
 inline Target modelTarget(ModelOptions options) noexcept {
   Target t{EntryKind::predictor};
   t.options = Word(options.mix) | (Word(options.vectorTail) << 4) | (Word(options.immediate) << 5);
-  if (options.cssc && hasCssc()) t.isa |= 2;
+  t.options |= options.history << 6;
+  if (options.fusion && options.pair && hasCssc()) {
+    t.options |= 256;
+    t.isa |= 2;
+  }
+  t.fusion = options.fusion | (options.early << 2) |
+             (Word((options.fusion & decodeByte) && options.branchDecode) << 4);
+  if (options.fusion == encodeByte) t.entry = EntryKind::encode;
+  if (options.fusion == decodeByte) t.entry = EntryKind::decode;
+  if ((options.cssc || (options.early & earlyIsse) || (options.history & 2)) && hasCssc())
+    t.isa |= 2;
   return t;
 }
 inline Image compileModel(ModelBytes model, ModelOptions options = {},

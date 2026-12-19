@@ -9,7 +9,7 @@ A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/lib
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
 A64_TESTS = reference bytes
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
-A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache
+A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec
 $(BUILD)/a64-reference: A64_TEST_FLAGS += -DEXPECT_PCOMP
 $(BUILD)/a64-bytes: A64_TEST_FLAGS += -DEXPECT_COMP
 endif
@@ -31,8 +31,8 @@ $(BUILD)/a64-abi.o: tests/aarch64/abi.S
 	@mkdir -p $(@D)
 	$(CXX) -c $< -o $@
 
-$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp $(BUILD)/a64-comp $(BUILD)/a64-ssa: $(BUILD)/a64-abi.o
-$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp $(BUILD)/a64-comp $(BUILD)/a64-ssa: A64_SUPPORT = $(BUILD)/a64-abi.o
+$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp $(BUILD)/a64-comp $(BUILD)/a64-ssa $(BUILD)/a64-codec: $(BUILD)/a64-abi.o
+$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp $(BUILD)/a64-comp $(BUILD)/a64-ssa $(BUILD)/a64-codec: A64_SUPPORT = $(BUILD)/a64-abi.o
 
 $(BUILD)/a64-%: tests/aarch64/%.cpp tests/aarch64/observe.hpp tests/aarch64/targets.mk $(LIB)
 	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTD) $(LDFLAGS) \
@@ -50,6 +50,7 @@ check-a64-assembler: $(BUILD)/a64-assembler
 check-a64-observers: $(A64_CHECKS) check-a64-assembler
 	@set -e; for program in $(A64_CHECKS); do "$$program"; done
 ifneq (,$(filter cache,$(A64_TESTS)))
+	@$(BUILD)/a64-bytes --padded
 	@set -e; for n in 1 4 8; do for d in 0 1; do $(BUILD)/a64-cache workers $$n $$d; done; done
 	@set -e; for limit in entries bytes keys; do $(BUILD)/a64-cache $$limit; done
 endif

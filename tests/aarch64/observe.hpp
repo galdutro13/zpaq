@@ -21,6 +21,10 @@ inline void require(bool ok, const char* field) {
   if (!ok) fail(field);
 }
 
+inline void compare(const std::string& left, const std::string& right, const std::string& name) {
+  if (left != right) fail(name + " expected=" + left + " observed=" + right);
+}
+
 template <class T>
 void compare(T left, T right, const std::string& name) {
   if (left != right)

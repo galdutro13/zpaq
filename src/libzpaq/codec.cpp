@@ -1,6 +1,21 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include <algorithm>
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/comp.hpp"
+#include <typeinfo>
+#ifdef ZPAQ_A64_TRACE
+#include "aarch64/trace.hpp"
+#endif
+#ifndef ZPAQ_A64_FUSION
+#define ZPAQ_A64_FUSION 3
+#endif
+#ifndef ZPAQ_A64_EARLY
+#define ZPAQ_A64_EARLY 3
+#endif
+static_assert(ZPAQ_A64_FUSION>=0 && ZPAQ_A64_FUSION<=3);
+static_assert(ZPAQ_A64_EARLY>=0 && ZPAQ_A64_EARLY<=3);
+#endif
 
 namespace libzpaq {
 
@@ -13,6 +28,62 @@ void Predictor::initForCodec() {
     pcode_size=-1-(1<<17);  // 16 KiB of complete input symbols.
 #endif
 }
+
+#ifdef ZPAQ_JIT_A64
+// Only at a byte boundary. Larger images are optional. A rejected extension
+// leaves the existing bit loop available, including after cache saturation.
+bool Predictor::bindByte(unsigned direction) {
+  if (pcode_size<0 || (pcode_size&a64::noExtension)) return false;
+  if (pcode && (pcode_size&direction)) return true;
+  a64::ModelOptions options;
+#ifdef ZPAQ_A64_EAGER
+  options.fusion=a64::encodeByte|a64::decodeByte;
+#else
+  options.fusion=direction;
+#endif
+  if (options.fusion&a64::encodeByte) options.early=ZPAQ_A64_EARLY;
+  a64::CacheReport* report=nullptr;
+#ifdef ZPAQ_A64_TRACE
+  a64::CacheReport lookup;
+  report=&lookup;
+  const auto started=a64::trace::Clock::now();
+#endif
+  const auto model=a64::ModelBytes{&z.header[6],size_t(z.cend-6)};
+  const auto image=a64::compileModel(model,options,report);
+#ifdef ZPAQ_A64_TRACE
+  std::fprintf(stderr,"@@extension %u %u %u %s %d %d %d %lld\n",direction,
+               options.fusion,options.early,a64::describe(lookup.reason),image.bytes,
+               image.update,int(image.hit),a64::trace::elapsed(started));
+  if (image) {
+    std::fprintf(stderr,"@@bind C %d %lld\n@@comp %u %d %d %d\n",int(image.hit),
+                 a64::trace::elapsed(started),unsigned(z.header[6]),image.bytes,image.update,
+                 int(image.hit));
+  }
+#endif
+  if (image) {
+    pcode=image.start;
+    pcode_size=image.update|options.fusion;
+    return true;
+  }
+  if (!pcode) {
+    const auto small=a64::compileModel(model);
+    pcode=small.start;
+    pcode_size=small ? small.update : -1;
+  }
+  if (pcode) pcode_size|=a64::noExtension;
+  return false;
+}
+
+// Recreate the state visible during the final HCOMP callback, including
+// the prefix before the eighth bit. Exceptions leave the same partial state.
+void Predictor::finishByte(int c) {
+  c8=256+c;
+  hmap4=0x108|(c&0xf0)|((c>>1)&7);
+  z.run(c);
+  hmap4=c8=1;
+  for (int i=0; i<z.header[6]; ++i) h[i]=z.H(i);
+}
+#endif
 
 /////////////////////// Decoder ///////////////////////
 
@@ -62,6 +133,42 @@ int Decoder::decompress() {
       return -1;
     }
     else {
+#if defined(ZPAQ_JIT_A64) && ((ZPAQ_A64_FUSION & 2) || defined(ZPAQ_A64_EAGER))
+#ifdef ZPAQ_A64_EAGER
+      if (pr.pcode_size==0) pr.bindByte(a64::decodeByte);
+#endif
+#if ZPAQ_A64_FUSION & 2
+      // The decoder can consume at most four bytes per renormalization.
+      // No speculative reads across a callback or a short refill.
+      if (wpos>=rpos && wpos-rpos>=32 && pr.c8==1 && pr.hmap4==1 &&
+          typeid(*this)==typeid(Decoder) && pr.bindByte(a64::decodeByte)) {
+        U8* bytes=reinterpret_cast<U8*>(&buf[rpos]);
+        a64::RangeFrame frame{pr.st.ns,pr.dt,low,high,curr,nullptr};
+        const int c=a64::invoke<a64::ByteFunction>(pr.pcode+a64::decodeOffset,
+            pr.comp,pr.p,pr.h,&frame,bytes,pr.squasht+2048,pr.stretcht,pr.dt2k);
+        assert(c<=255 && frame.next>=bytes && frame.next<=bytes+32);
+        low=frame.low;
+        high=frame.high;
+        curr=frame.current;
+        rpos+=U32(frame.next-bytes);
+        if (c<0) {
+          pr.c8=frame.prefix;
+          // The two-component loop uses w4 for the probability. Rebuild
+          // hmap4 from the prefix if the byte ended in an error.
+          const auto prefix=frame.prefix;
+          const unsigned n=prefix<16 ? 0 : std::bit_width(prefix)-5;
+          pr.hmap4=prefix<16 ? prefix : ((prefix>>n)<<4)|(1u<<n)|(prefix&((1u<<n)-1));
+          error("archive corrupted");
+        }
+#ifdef ZPAQ_A64_TRACE
+        a64::trace::counts.bits+=8;
+        a64::trace::counts.fused+=8;
+#endif
+        pr.finishByte(c);
+        return c;
+      }
+#endif
+#endif
       int c=1;
       while (c<256) {  // get 8 bits
         int p=pr.predict()*2+1;
@@ -423,6 +530,35 @@ void Encoder::compress(int c) {
     else {
       assert(c>=0 && c<=255);
       encode(0, 0);
+#if defined(ZPAQ_JIT_A64) && ((ZPAQ_A64_FUSION & 1) || defined(ZPAQ_A64_EAGER))
+#ifdef ZPAQ_A64_EAGER
+      if (pr.pcode_size==0) pr.bindByte(a64::encodeByte);
+#endif
+#if ZPAQ_A64_FUSION & 1
+      if (pr.c8==1 && pr.hmap4==1 && typeid(*out)==typeid(StringBuffer)) {
+        auto& dest=*static_cast<StringBuffer*>(out);
+        // Direct writes are legal only when no allocation, output limit or
+        // application callback can intervene at any of the eight bits.
+        if (dest.limit>=dest.wpos && dest.limit-dest.wpos>=32 &&
+            pr.bindByte(a64::encodeByte) && dest.al-dest.wpos>=32) {
+          U8* bytes=dest.p+dest.wpos;
+          a64::RangeFrame frame{pr.st.ns,pr.dt,low,high,U32(c),nullptr};
+          const int result=a64::invoke<a64::ByteFunction>(pr.pcode+a64::encodeOffset,
+              pr.comp,pr.p,pr.h,&frame,bytes,pr.squasht+2048,pr.stretcht,pr.dt2k);
+          assert(result==c && frame.next>=bytes && frame.next<=bytes+32);
+          low=frame.low;
+          high=frame.high;
+          dest.wpos+=size_t(frame.next-bytes);
+#ifdef ZPAQ_A64_TRACE
+          a64::trace::counts.bits+=8;
+          a64::trace::counts.fused+=8;
+#endif
+          pr.finishByte(result);
+          return;
+        }
+      }
+#endif
+#endif
       for (int i=7; i>=0; --i) {
         int p=pr.predict()*2+1;
         assert(p>0 && p<65536);

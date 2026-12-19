@@ -177,3 +177,40 @@ Each record owns both byte sequences. Local test instances use ordinary RAII.
 `ZPAQ_A64_UNCACHED` selects the diagnostic direct publication path.
 `ZPAQ_A64_TRACE` adds `@@cache` lines with entry kind, failure reason and
 lock wait, generation and installation durations in nanoseconds.
+
+## Arithmetic byte entries
+
+`ZPAQ_A64_FUSION` is an experimental bitmask (1 encode, 2 decode).
+`ZPAQ_A64_EAGER` emits both entries on the first eligible symbol even if
+only one is needed. The normal policy requests one direction at a time.
+The cache includes this choice. Its key also contains the encoder training
+mask `ZPAQ_A64_EARLY` (1 ICM, 2 ISSE). An encoder knows the bit before
+prediction. An early component computes its probability using its old
+weights and state, then updates its private tables. Later components
+consume the stored prediction. No component uses another's mutable tables.
+A decoder always predicts, determines the bit from the coded interval,
+and only then trains.
+
+A byte image starts with three branch slots. Prediction enters at 0.
+Encoding can enter at byte offset 4 and decoding at 8. The aligned update
+offset stored in `pcode_size` now carries two availability bits in the
+low positions. Bit 30 on a positive value records a declined extension.
+Only the masked offset is used to call the generic training function.
+
+An exact `StringBuffer` with room for 32 additional bytes cannot allocate,
+exceed its output limit or invoke user code in the eight-bit loop. All
+other writers retain their original per-bit calls. Decoding checks for
+at least 32 buffered bytes on an exact `Decoder`. Each bit can consume
+at most four bytes of renormalization. Only actual bytes are committed.
+The remaining input, segment sentinel, refills, HCOMP, and exceptions
+are handled in C++. A corrupt interval saves the partially consumed byte
+and the prediction made just before the failing bit.
+
+The defaults enable the interval branch (`ZPAQ_A64_DEC_BRANCH=1`) and
+the two-component nibble loop (`ZPAQ_A64_DUO=1`). Its exact guard requires
+CSSC and the model ICM followed by ISSE referencing component zero. Each
+nibble performs both row lookups once. Its error exit restores the partial
+prefix. C++ reconstructs the history index from that prefix before raising
+the same error as the scalar decoder. The optional general-history
+experiments (`ZPAQ_A64_HISTORY`, bit 0 packed lookup, bit 1 register
+forwarding) default to zero.

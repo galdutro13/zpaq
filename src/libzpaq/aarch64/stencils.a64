@@ -1,4 +1,4 @@
-// Ordinary arm64 ABI leaf functions. No access to SP or x18.
+// Ordinary arm64 ABI leaf functions. Byte loops preserve x19..x28. No x18.
 // x0 comp, x1 p, x2 h, w3 c8 or y, w4 hmap4, x5 squasht+2048,
 // x6 stretcht or st.ns, x7 dt2k or dt. w8/w9 persistent.
 // x10..x17 and v0..v7 are scratch. Every @field is a checked immediate.
@@ -424,6 +424,12 @@ add x10, x25, x10, lsr #16
 cmp w27, w25
 ccmp w27, w26, #2, hs
 b.ls 1f
+// Corruption may be seen after part of a byte. Restore the decoder state
+// at the failing bit, after its prediction and before training.
+stp w25, w26, [x19, #16]
+str w27, [x19, #24]
+str x20, [x19, #32]
+stp w28, w4, [x19, #40]
 mov w0, #-1
 ldp x27, x28, [sp, #64]
 ldp x25, x26, [sp, #48]
@@ -432,10 +438,22 @@ ldp x21, x22, [sp, #16]
 ldp x19, x20, [sp], #80
 ret
 1:
+:decodeSelect
 cmp w27, w10
 cset w3, ls
 csel w26, w10, w26, ls
 csinc w25, w25, w10, ls
+:decodeBranch
+cmp w27, w10
+b.ls 1f
+mov w3, #0
+add w25, w10, #1
+b 2f
+1:
+mov w3, #1
+mov w26, w10
+2:
+:decodeRead
 2:
 eor w10, w26, w25
 lsr w10, w10, #24
@@ -582,3 +600,150 @@ srsra v5.4s, v6.4s, #13
 smax v5.4s, v5.4s, v1.4s
 smin v5.4s, v5.4s, v2.4s
 str q5, [x16]
+
+// Encoding only. Save predictions based on the old state, then train the
+// same component. Other components can read p[i] but never its private table.
+:knownTarget
+ubfx w8, w27, #7, #1
+neg w8, w8
+and w8, w8, #32767
+:knownHistory
+add x17, x23, x8, lsr #14
+lsl w15, w13, #2
+ldrb w15, [x17, w15, uxtw]
+strb w15, [x10, x11]
+:knownIcm
+ldr w11, [x12, w13, uxtw #2]
+lsr w10, w11, #8
+sub w15, w8, w10
+ldrsh w10, [x6, w10, uxtw #1]
+add w11, w11, w15, asr #2
+str w11, [x12, w13, uxtw #2]
+str w10, [x1, #@i]
+:knownIsse
+add x12, x12, w13, uxtw #3
+ldp w15, w16, [x12]
+mov w11, #-2048
+mov w17, #2047
+lsl w13, w16, #6
+madd w10, w15, w14, w13
+asr w10, w10, #16
+cmp w10, w11
+csel w10, w10, w11, ge
+cmp w10, w17
+csel w10, w10, w17, le
+str w10, [x1, #@i]
+ldrh w13, [x5, w10, sxtw #1]
+sub w13, w8, w13
+mov w11, #4096
+madd w14, w13, w14, w11
+add w13, w13, #16
+mov w11, #-524288
+mov w17, #524287
+add w15, w15, w14, asr #13
+add w16, w16, w13, asr #5
+cmp w15, w11
+csel w15, w15, w11, ge
+cmp w16, w11
+csel w16, w16, w11, ge
+cmp w15, w17
+csel w15, w15, w17, le
+cmp w16, w17
+csel w16, w16, w17, le
+stp w15, w16, [x12]
+:knownIsseCssc
+add x12, x12, w13, uxtw #3
+ldp w15, w16, [x12]
+mov w11, #-2048
+mov w17, #2047
+lsl w13, w16, #6
+madd w10, w15, w14, w13
+asr w10, w10, #16
+smax w10, w10, w11
+smin w10, w10, w17
+str w10, [x1, #@i]
+ldrh w13, [x5, w10, sxtw #1]
+sub w13, w8, w13
+mov w11, #4096
+madd w14, w13, w14, w11
+add w13, w13, #16
+mov w11, #-524288
+mov w17, #524287
+add w15, w15, w14, asr #13
+add w16, w16, w13, asr #5
+smax w15, w15, w11
+smax w16, w16, w11
+smin w15, w15, w17
+smin w16, w16, w17
+stp w15, w16, [x12]
+
+// Matched pair ICM -> ISSE. Keep the two rows in x7 and x8 and both
+// probability tables in x22/x24. Each new nibble begins with history=1.
+:pairStart
+ldr x22, [x0, #40]
+ldr x24, [x0, #152]
+mov w4, #0
+:pairNibble
+mov w3, w28
+mov w9, #1
+:pairFirst
+ldr x7, [x0, #64]
+add x7, x7, x12
+:pairSecond
+ldr x8, [x0, #176]
+add x8, x8, x12
+:pairPred
+ldrb w6, [x7, x9]
+ldrb w12, [x8, x9]
+mov w11, #-2048
+mov w10, #2047
+ldr w13, [x22, w6, uxtw #2]
+add x14, x24, w12, uxtw #3
+ldp w15, w16, [x14]
+lsr w17, w13, #8
+str x6, [x0, #8]
+str x12, [x0, #120]
+ldrsh w17, [x21, w17, uxtw #1]
+lsl w3, w16, #6
+madd w3, w15, w17, w3
+asr w3, w3, #16
+smax w3, w3, w11
+smin w3, w3, w10
+ldrh w4, [x5, w3, sxtw #1]
+stp w17, w3, [x1]
+sub w11, w26, w25
+lsl w10, w4, #1
+orr w10, w10, #1
+umull x10, w10, w11
+add x10, x25, x10, lsr #16
+:pairTrain
+add x11, x23, w3, uxtw
+lsl w12, w12, #2
+lsl w10, w6, #2
+ldrb w12, [x11, w12, uxtw]
+ldrb w10, [x11, w10, uxtw]
+strb w12, [x8, x9]
+strb w10, [x7, x9]
+neg w11, w3
+and w11, w11, #32767
+sub w10, w11, w13, lsr #8
+sub w11, w11, w4
+add w13, w13, w10, asr #2
+mov w10, #4096
+madd w17, w11, w17, w10
+str w13, [x22, w6, uxtw #2]
+add w11, w11, #16
+mov w10, #-524288
+mov w12, #524287
+add w15, w15, w17, asr #13
+add w16, w16, w11, asr #5
+smax w15, w15, w10
+smax w16, w16, w10
+smin w15, w15, w12
+smin w16, w16, w12
+stp w15, w16, [x14]
+add w28, w3, w28, lsl #1
+add w9, w3, w9, lsl #1
+cmp w9, #16
+:pairNext
+cmp w28, #256

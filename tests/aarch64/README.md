@@ -122,3 +122,26 @@ worker per phase. Use `campaign.py --scope lib --batch 8` separately
 to measure end-to-end reuse. For multiple blocks, use a 4 MiB CLI case
 with `--levels 1 --methods 10 --kinds mixed --nbytes 4194304`. These
 diagnostics are separate from the 72-cell comparison.
+
+### Arithmetic byte loops
+
+`make check-jit-a64` runs `bytes.cpp` twice. The second pass preallocates
+the output and appends 32 bytes of input lookahead. The diagnostic variant
+with both byte directions enabled can thus exercise every one of the
+73,728 byte boundaries in generated code. `codec.cpp` checks callback
+observability, limits, refill failures, a corrupted second bit following
+four renormalizations, stack and callee-saved registers, and a model that
+requires falling back to the ordinary native predictor.
+
+For separate arithmetic costs, compile `codec_bench.cpp` like the SSA
+observer with flags matching its linked library. Its CSV contains each
+first byte, the subsequent nanoseconds per input byte, and the installed
+entry mask. The encoder and decoder use the same process. For cold
+decoder-only cost, use a diagnostic extraction of a previously generated
+archive. The traces record the image size, installation and hits.
+
+To compare the four ICM/ISSE training orders, build the library with
+`ZPAQ_A64_EARLY` set to 0, 1, 2 or 3 and `ZPAQ_A64_DUO=0`. The latter
+isolates the general model. Vary `ZPAQ_A64_FUSION` independently over the
+same range (no fusion, encode, decode or both). Use matching definitions
+for the benchmark and add `ZPAQ_A64_EAGER` only for the two-entry control.

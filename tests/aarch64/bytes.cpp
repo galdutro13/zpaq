@@ -7,6 +7,7 @@ void libzpaq::error(const char* s) {
 }
 using namespace observer;
 
+static bool padded = false;
 static void exercise(int k, int count) {
   const int n = k % 4 == 0 ? 2 : k % 4 == 1 ? 10 : k % 4 == 2 ? 8 : 5;
   std::string cfg = "comp 4 8 0 0 " + std::to_string(n);
@@ -35,14 +36,20 @@ static void exercise(int k, int count) {
   ZPAQL x, y, p, q;
   Compiler ax(cfg.c_str(), nullptr, x, p, nullptr), by(cfg.c_str(), nullptr, y, q, nullptr);
   Encoder a(x), b(y);
-  StringBuffer s, t;
+  StringBuffer s(padded ? 4096 : 0), t(padded ? 4096 : 0);
+  if (padded) {
+    s.put(0);
+    t.put(0);
+    s.resize(0);
+    t.resize(0);
+  }
   a.out = &s;
   b.out = &t;
   a.init();
   b.init();
   // Exercise the native path from byte zero. comp.cpp separately observes
   // codec policy at the actual promotion boundary.
-  if (b.pr.pcode_size < -1) b.pr.pcode_size=0;
+  if (b.pr.pcode_size < -1) b.pr.pcode_size = 0;
   x.rcode_size = -1;
   std::vector<U8> data(count);
   for (int z = 0; z < count; ++z) {
@@ -65,7 +72,7 @@ static void exercise(int k, int count) {
   a.encode(1, 0);
   b.compress(-1);
   sameEncoder(a, b, s, t);
-  for (int i = 0; i < 4; ++i) {
+  for (int i = 0; i < (padded ? 36 : 4); ++i) {
     s.put(0);
     t.put(0);
   }
@@ -77,7 +84,7 @@ static void exercise(int k, int count) {
   e.in = &t;
   d.init();
   e.init();
-  if (e.pr.pcode_size < -1) e.pr.pcode_size=0;
+  if (e.pr.pcode_size < -1) e.pr.pcode_size = 0;
   axd.rcode_size = -1;
   for (int i = 0; i < 4; ++i) d.curr = d.curr << 8 | d.get();
   for (int z = 0; z < count; ++z) {
@@ -100,7 +107,9 @@ static void exercise(int k, int count) {
   require(d.decode(0) && e.decompress() == -1, "end of stream");
   sameDecoder(d, e);
 }
-int main() try {
+int main(int argc, char** argv) try {
+  padded = argc > 1 && std::string(argv[1]) == "--padded";
+  if (padded) std::puts("preallocated output and padded input");
   const int models = 48, bytes = 768;
   for (int k = 0; k < models; ++k) exercise(k, bytes);
   std::printf("%d models, %d encode and %d decode byte boundaries, VM, tables, range, I/O OK\n",

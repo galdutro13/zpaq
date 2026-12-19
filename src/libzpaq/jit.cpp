@@ -1685,7 +1685,7 @@ void Predictor::update(int y) {
 #else
 #ifdef ZPAQ_JIT_A64
   if (!pcode) return update0(y);
-  a64::invoke<a64::Training>(pcode+pcode_size,comp,p,h,y,hmap4,squasht+2048,st.ns,dt);
+  a64::invoke<a64::Training>(pcode+(pcode_size&a64::updateMask),comp,p,h,y,hmap4,squasht+2048,st.ns,dt);
 #else
   assert(pcode && pcode[5]);
   ((void(*)(Predictor*, int))&pcode[5])(this, y);

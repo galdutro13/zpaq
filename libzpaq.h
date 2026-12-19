@@ -1163,6 +1163,8 @@ private:
   friend class Encoder;
   friend class Decoder;
   void initForCodec();
+  bool bindByte(unsigned direction);
+  void finishByte(int c);
 
   // Predictor state
   int c8;               // last 0...7 bits.
@@ -1416,6 +1418,7 @@ private:
 // For (de)compressing to/from a string. Writing appends bytes
 // which can be later read.
 class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
+  friend class Encoder;  // Inspect bounds before a non-throwing byte loop.
   unsigned char* p;  // allocated memory, not NUL terminated, may be NULL
   size_t al;         // number of bytes allocated, 0 iff p is NULL
   size_t wpos;       // index of next byte to write, wpos <= al
