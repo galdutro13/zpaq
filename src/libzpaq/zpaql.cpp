@@ -1,5 +1,8 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/jit.h"
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
+#include <type_traits>
+#endif
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/options.hpp"
 #endif
@@ -200,9 +203,23 @@ int ZPAQL::execute() {
 // next instruction without a call and return for every opcode.
 template<ZPAQL::RunMode mode>
 int ZPAQL::interpret() {
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LOCAL_PC)
+  // The same opcode switch serves the single-step oracle and the loop.
+  // A local cursor replaces the member only in the loop. Avoid
+  // store-to-load dependencies on every instruction. Publish all state
+  // before an observable exit, including a callback that can throw.
+  using Cursor=std::conditional_t<mode==RunMode::singleStep, int&, int>;
+  Cursor pc=this->pc;
+  auto commit=[&]() {this->pc=pc;};
+  auto reload=[&]() {pc=this->pc;};
+#else
+  auto commit=[]() {};
+  auto reload=[]() {};
+#endif
+  auto fault=[&]() {commit(); err(); reload();};
   for (;;) {
     switch(header[pc++]) {
-      case 0: err(); break; // ERROR
+      case 0: fault(); break; // ERROR
       case 1: ++a; break; // A++
       case 2: --a; break; // A--
       case 3: a = ~a; break; // A!
@@ -244,8 +261,8 @@ int ZPAQL::interpret() {
       case 51: h(d) = ~h(d); break; // *D!
       case 52: h(d) = 0; break; // *D=0
       case 55: r[header[pc++]] = a; break; // R=A N
-      case 56: return 0  ; // HALT
-      case 57: outc(a&255); break; // OUT
+      case 56: commit(); return 0; // HALT
+      case 57: commit(); outc(a&255); reload(); break; // OUT
       case 59: a = (a+m(b)+512)*773; break; // HASH
       case 60: h(d) = (h(d)+a+512)*773; break; // HASHD
       case 63: pc+=((header[pc]+128)&255)-127; break; // JMP N
@@ -417,8 +434,11 @@ int ZPAQL::interpret() {
       case 237: f = (a > U32(m(c))); break; // A>*C
       case 238: f = (a > h(d)); break; // A>*D
       case 239: f = (a > U32(header[pc++])); break; // A> N
-      case 255: if((pc=hbegin+header[pc]+256*header[pc+1])>=hend)err();break;//LJ
-      default: err();
+      case 255: // LJ
+        pc=hbegin+header[pc]+256*header[pc+1];
+        if (pc>=hend) fault();
+        break;
+      default: fault();
     }
     if constexpr (mode==RunMode::singleStep) return 1;
   }

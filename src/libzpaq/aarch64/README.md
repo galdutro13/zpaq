@@ -326,3 +326,19 @@ changes the method string, search distance or match scoring.
   A refusal after a tentative build restores the scratch area.
   The explicit window check also preserves an unsearched lookahead
   at each partial-inverse boundary.
+
+### Instruction cursor during interpretation
+
+`ZPAQ_NATIVE_A64` keeps the instruction index in a local variable inside the
+run-to-HALT loop, including interpreted prefixes before JIT publication.
+The VM exposes the current PC before each OUT, ERROR, failed long jump and
+HALT. A returning writer may change it. The single-instruction path keeps a
+reference to the object field and the original switch. Define
+`ZPAQ_A64_NO_LOCAL_PC` to isolate the previous behavior. This change belongs
+to the library in variants C and D. Measurements against A retain the
+untouched interpreter of the frozen baseline.
+
+After building the four variants, `python3 tests/aarch64/interpreter.py BUILD B C D`
+links the same observer against each static library, including A. It compares
+the dumps of all registers, data memories, observable callbacks and pending
+output byte for byte. These tests use private state only in test code.
