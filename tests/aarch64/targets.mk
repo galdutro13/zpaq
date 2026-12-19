@@ -1,0 +1,33 @@
+# An ordinary make (including its historical x86 JIT policy) is unchanged.
+A64_JIT ?= 1
+A64_NATIVE ?= 1
+A64_ID = j$(A64_JIT)-n$(A64_NATIVE)
+A64_BUILD = build/jit-a64/local/$(A64_ID)
+A64_FLAGS = $(if $(filter 1,$(A64_JIT)),-DZPAQ_JIT_A64) \
+            $(if $(filter 1,$(A64_NATIVE)),-DZPAQ_NATIVE_A64)
+A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/libzpaq.a \
+           CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
+A64_TESTS = reference bytes
+A64_CHECKS = $(addprefix $(BUILD)/a64-,$(A64_TESTS))
+A64_TEST_FLAGS = -pthread -fno-access-control
+
+.PHONY: jit-a64 check-jit-a64 check-a64-observers require-a64
+require-a64:
+	@test "$$(uname -sm)" = "Darwin arm64" || { echo "Requires native macOS arm64"; exit 1; }
+	@case "$(A64_ID)" in j[01]-n[01]) ;; *) echo "Use 0 or 1 for A64_JIT and A64_NATIVE"; exit 1;; esac
+
+jit-a64: require-a64
+	$(A64_MAKE) $(A64_BUILD)/zpaq
+
+check-jit-a64: require-a64
+	$(A64_MAKE) check check-a64-observers
+
+$(BUILD)/a64-%: tests/aarch64/%.cpp tests/aarch64/observe.hpp tests/aarch64/targets.mk $(LIB)
+	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTD) $(LDFLAGS) \
+	  $(A64_TEST_FLAGS) -MMD -MP $< $(LIB) -o $@
+
+-include $(A64_CHECKS:=.d)
+
+check-a64-observers: $(A64_CHECKS)
+	@set -e; for program in $(A64_CHECKS); do "$$program"; done
+	$(PYTHON) tests/aarch64/protocol_test.py

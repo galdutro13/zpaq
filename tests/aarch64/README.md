@@ -1,0 +1,79 @@
+# Reproducing the arm64 experiments
+
+Use a native arm64 process on macOS with Apple Clang, Git history containing
+`291bc0c6ca21e20724a1f00fb15e98d14c4bee7a` and `9ab539f`, and Python 3.12+
+with its standard library. Run from the repository root. Keep the machine
+on AC power. Keep other compilers and measurement runs idle during timing.
+
+## Correctness
+
+```sh
+make CXX=clang++ check
+make CXX=clang++ check-jit-a64 A64_JIT=0 A64_NATIVE=0
+make CXX=clang++ check-jit-a64 A64_JIT=1 A64_NATIVE=1
+```
+
+`jit-a64` and `check-jit-a64` keep build products in separate directories
+under `build/jit-a64/local/`. The two selectors enable the AArch64 JIT and
+native optimizations independently. `NOJIT` suppresses the historical x86
+backend in all arm64 builds. Private fields are accessed solely by test
+observers using `-fno-access-control`. The original public header is also
+compiled and linked against the library by `check-api`.
+
+`reference.cpp` compares single steps, `run0` and normal dispatch. Its
+repeated swaps include the case where two B/A swaps must output 42.
+`bytes.cpp` compares individual scalar predictions and updates against the
+byte codec at each byte boundary through end of stream. It compares live
+state including VM arrays, output, range, buffered input, adaptive tables,
+and all intermediate predictions. The seed is 715.
+
+## Paired measurements
+
+Choose an unused directory per build or run. `build.py` exports Git commits,
+so record your work on a local branch first. A always comes from the original
+commit. B enables JIT, C enables native changes, D enables both. The latter
+three use the same commit by default. The same benchmark driver is used for
+all four variants. Build logs and JSON manifests record commands and hashes.
+
+```sh
+t=tests/aarch64
+w=build/jit-a64/reproduce
+python3 "$t/build.py" "$w/bin" A B C D
+python3 "$t/cross.py" "$w/bin" B C D --cli --lib
+python3 "$t/campaign.py" "$w/bin" "$w/AA" --series control
+python3 "$t/summarize.py" "$w/AA" --calibrate
+for pair in AD AB AC CD BD; do
+  python3 "$t/campaign.py" "$w/bin" "$w/$pair" \
+    --reference "${pair%?}" --candidate "${pair#?}" || exit 1
+  python3 "$t/summarize.py" "$w/$pair" --main || exit 1
+done
+```
+
+`frozen.json` pins both the generated inputs and the byte-identical archives
+for 36 level, corpus and interface combinations. The source corpus is the
+ordered concatenation of 63 files from A. All decompressions use streams
+from A. The CLI includes startup, disk I/O and the full archival operation.
+Library timing includes the complete call to `compressBlock` or `decompress`,
+with the source ready in memory. The process starts afresh for each sample.
+Only level 0 in the library averages 16 calls with new state. Output bytes,
+metadata and exit status are checked outside the timed operation.
+
+Each cell has a control and two comparison series. Each series begins with a
+discarded BA pair (pair 0, still logged), then alternates AB and BA over eight
+CLI or 21 library pairs. The CSV columns A and B denote left and right roles
+within each contrast. The binary column identifies the actual variant. Wall
+time is monotonic, RSS is the process high-water mark in bytes on Darwin,
+and CPU time sums user and system. Rates use original input bytes. Reports
+use paired ratios and unrounded values for decisions.
+
+A cell passes only when **both** series have median speedup of at least 5,
+at least 7/8 or 19/21 individual ratios of at least 5, and median time
+reduction strictly greater than the control median absolute percentage
+change. Each operation and level must pass for all three corpora in both
+interfaces. Missing observations, wrong order, identical executables in a
+contrast, or altered conditions invalidate the comparison. Keep rejected
+runs for diagnosis. Repeat the entire affected comparison in a new directory.
+
+For exploratory work, use `--scope`, `--ops`, `--kinds`, `--levels` and
+`--nbytes`. Omit `--main` when summarizing subsets. Reduced repetition
+counts are for triage only. They cannot establish the performance target.

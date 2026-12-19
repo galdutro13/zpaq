@@ -98,3 +98,6 @@ benchmark:
 
 benchmark-matrix:
 	$(PYTHON) tests/benchmarks/campaign.py
+
+# Opt-in ARM builds and tests keep isolated output paths.
+-include tests/aarch64/targets.mk
