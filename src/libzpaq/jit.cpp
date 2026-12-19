@@ -1,6 +1,9 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/jit.h"
 #include <new>
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/runtime.inc"
+#endif
 #ifndef NOJIT
 #ifdef unix
 #include <sys/mman.h>

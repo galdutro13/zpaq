@@ -204,6 +204,8 @@ static Words generate(std::vector<std::string>& lines) {
     const WReg d(r), n(30 - r == 18 ? 0 : 30 - r), m((r + 7) % 18);
     std::string dst = "w" + to_string(r), src = "w" + to_string(n.id()),
                 other = "w" + to_string(m.id());
+    a.stackPointer(XReg(r));
+    line("mov x" + to_string(r) + ", sp");
     a.mov(d, wzr);
     line("mov " + dst + ", wzr");
     a.mov(d, n);

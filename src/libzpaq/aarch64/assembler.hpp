@@ -209,6 +209,7 @@ class Assembler {
   void cbnz(WReg r, Label l) { reference(l, Fix::b19, 0x35000000 | r.id()); }
   void wordIndex(WReg r, Label l) { reference(l, Fix::index16, 0x52800000 | r.id()); }
   void ret() { emit(0xd65f03c0); }
+  void stackPointer(XReg d) { emit(0x910003e0 | d.id()); }
   void mov(WReg d, WReg n) { emit(rr(0x2a000000, d, wzr, n)); }
   void movz(WReg d, Imm16 v) { emit(0x52800000 | v.get() << 5 | d.id()); }
   void movkHigh(WReg d, Imm16 v) { emit(0x72a00000 | v.get() << 5 | d.id()); }
