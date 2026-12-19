@@ -1,0 +1,4 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+sha1,ms,21,0.244,1.760708,1.762708,0.14,7,14,1.761833,1.760584,-0.061,11,10,inconclusive
+sha1-byte,ms,21,0.561,5.2535,5.247125,-0.155,11,10,5.260333,5.250042,-0.002,11,10,inconclusive
+aes,ms,21,0.607,5.522833,5.512916,-0.018,12,9,5.517833,5.52775,-0.009,11,10,inconclusive

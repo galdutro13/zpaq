@@ -9,6 +9,7 @@ A referência é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. O [manual]
 | Executar sem argumentos | Ajuda em stdout, stderr vazio, código 1, sem linha de duração | [help.json](../../tests/fixtures/help.json) |
 | Listar um arquivo inexistente | Diagnóstico em stderr, código 2 | [missing.json](../../tests/fixtures/missing.json) |
 | Adicionar apenas um caminho inexistente a um arquivo novo | Diagnóstico em stderr, código 0 e remoção do arquivo vazio | [add-missing.json](../../tests/fixtures/add-missing.json) |
+| Arquivo cifrado multipartes com salt de 32 bytes seguido de apenas um byte legível na próxima parte | A verificação inicial pede quatro bytes em uma única leitura e retorna `password incorrect`, código 2, mesmo com a senha correta. Com quatro bytes disponíveis, a restauração funciona. | [test_multipart_boundaries](../../tests/regression/test_resources.py) |
 | Adicionar sem mudanças a um arquivo local | A transação vazia é truncada e os bytes anteriores permanecem iguais | [unchanged.json](../../tests/fixtures/unchanged.json) |
 | Comparar conteúdo alterado, com data, tamanho e permissões iguais | A comparação padrão pode indicar igualdade. A comparação com `-force` lê os dados e indica diferença | [compare.json](../../tests/fixtures/compare.json) |
 | Listar streaming | A data de cada entrada é a data da consulta. Usar `-until` com uma data fixa torna o valor reproduzível | `test_cross_read_and_encoding` |
@@ -33,6 +34,12 @@ O cabeçalho público exige C++23. `StringBuffer::view()` oferece acesso aos byt
 O método personalizado inválido `-mx0,0c6000` gera um tamanho de contexto negativo. A versão 7.15 produz o token `/` ao formatá-lo e informa `Config line 2 at /: expected a number`. A conversão decimal preserva esse diagnóstico. A chamada interna `itos(0, 0)` continua devolvendo uma string vazia.
 
 O leitor ignora menos de nove bytes restantes no fim de um índice. Um registro com data, mas sem nome terminado dentro do bloco, aciona `filename too long`. Uma atualização incompleta mantém o valor anterior no mapa. Os contadores avançam nos mesmos pontos da versão de referência.
+
+## Falhas de escrita na extração indexada
+
+Na revisão `53a9dab`, a extração pode retornar zero mesmo com dados incompletos quando o arquivo abriu normalmente e `fwrite` gravou menos bytes que o solicitado. A versão otimizada conserva esse comportamento. O teste [extraction_faults.py](../../tests/support/extraction_faults.py) limita a primeira gravação a um byte e verifica o posicionamento das demais, inclusive quando também falha a primeira tentativa de reposicionamento após essa gravação. A reprodução usa uma cópia temporária do módulo, sem provocar uma falha real no dispositivo.
+
+O retorno zero nesse caso não assegura que a cópia restaurada esteja íntegra. Passar a comunicar o erro ao chamador requer uma alteração funcional separada.
 
 ## Matriz de rastreabilidade
 
@@ -61,5 +68,13 @@ Os identificadores correspondem aos testes executáveis. As verificações de sa
 | [Recursos e filas](../../tests/contract/archive.cpp) | Despertar sem permissão, cancelamento, contagem de permissões, interrupção do produtor, fechamento e transferência de descritores | `spuriousWakeup`, `permits`, `interruptedProducer`, `ownership` |
 | [Pós-processamento](../../tests/contract/library.cpp) | Estados numéricos, saída direta, programa PCOMP, erros de carregamento e retomada de leituras parciais nas 19 configurações | `postProcessor`, `methods` |
 | [Armazenamento](../../tests/contract/library.cpp) | Alinhamento de 64 bytes, redimensionamento, inicialização e falha por tamanho excessivo em quatro larguras de elemento | `alignedStorage` |
+| [Listagem completa](../../tests/compatibility/test_interop.py) | Saídas padrão e de erro nas fronteiras de `-summary`, incluindo seleção e filtros de apresentação, comparadas com a versão 7.15 | `test_summary_output` |
+| [Resumo e diretórios](../../tests/regression/test_resources.py) | Prefixo da ordem total em empates, duplicatas, filtros, subdiretórios e versões removidas | `test_summary_prefix`, `test_nested_sizes` |
+| [Escolha de leitores](../../tests/regression/test_resources.py) | Seleção vazia, um e vários blocos, streaming, arquivos mistos, contagem anunciada e uso da senha | `test_selected_block_readers`, `test_reader_key_scope` |
+| [Escrita da restauração](../../tests/regression/test_resources.py) | Ordem direta, inversa, compartilhamento, fragmentos repetidos, lacunas, verificação, colisões e erros de abertura | `test_fragment_order_and_holes`, `test_write_collisions_and_failed_open` |
+| [Atualizações](../../tests/regression/test_resources.py) | Histórico sem dados novos, alteração de atributos, diretórios, exclusões e arquivos de conteúdo duplicado | `test_queue_without_new_data` |
+| [Partes e filtros](../../tests/regression/test_resources.py) | Salts, partes vazias, limites de leitura, caminhos UTF-8 e padrões sobrepostos | `test_multipart_boundaries`, `test_wildcard_selection` |
+| [Fronteiras do arquivamento](../../tests/contract/archive.cpp) | Encerramento com posições sem uso, troca do salt ou da senha, deslocamentos absolutos e equivalência com o comparador recursivo | `queueLengths`, `readerKeys`, `partBoundaries`, `wildcardMatrix` |
+| [Blocos sem modelagem e cifras](../../tests/contract/library.cpp) | Limites de 16 e 64 KiB, chamadas de escrita, erro durante a transferência, fim de entrada, SHA-1 e operação AES-CTR desalinhada | `unmodeledFrames`, `codecCallbacks`, `cryptoSlices` |
 
 O caso `a+= 128` inclui o byte superior do resultado. Isso documenta o valor esperado pelo interpretador para o defeito histórico do commit 9ab539f. A verificação da montagem x86 permanece fora do ambiente testado.

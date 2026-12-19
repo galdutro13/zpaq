@@ -17,13 +17,15 @@ def comparable(metadata):
         name: {key: value for key, value in case.items() if key != "allocations"}
         for name, case in metadata["cases"].items()
     }
-    if "comparison" in metadata:
-        if metadata["reference"] != reference_for(metadata["comparison"]):
-            raise ValueError("wrong reference revision")
+    if "comparison" in metadata or metadata["part"] == "resources" or "isolated" in metadata:
         if (metadata["final_power"] != metadata["power"] or
                 any(case["power_after"] != metadata["power"] for case in metadata["cases"].values())):
             raise ValueError("power source changed within the series")
         common["harness"] = metadata["harness"]
+        common["source_date_epoch"] = metadata.get("source_date_epoch")
+    if "comparison" in metadata:
+        if metadata["reference"] != reference_for(metadata["comparison"]):
+            raise ValueError("wrong reference revision")
         if metadata["A"].get("libcxx") != metadata["B"].get("libcxx"):
             raise ValueError("different C++ standard library versions")
         left, right = COMPARISONS[metadata["comparison"]]

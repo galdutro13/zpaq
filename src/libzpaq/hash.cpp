@@ -1,6 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
 #include "common/byte_order.h"
+#include "arm_features.h"
 #include <bit>
 
 namespace libzpaq {
@@ -56,10 +57,42 @@ void SHA1::write(const char* buf, int64_t n) {
   for (; n>0; --n) put(*p++);
 }
 
+#ifdef ZPAQ_APPLE_ARM_CRYPTO
+// Process four rounds at a time. Input words are already in host order.
+// After each group E is the previous A rotated right by two bits.
+__attribute__((target("sha2,neon")))
+static void sha1Arm(U32* h, const U32* w, const U32* k) {
+  auto abcd=vld1q_u32(h);
+  U32 e=h[4];
+  uint32x4_t schedule[4]={vld1q_u32(w), vld1q_u32(w+4),
+                          vld1q_u32(w+8), vld1q_u32(w+12)};
+  #pragma clang loop unroll(full)
+  for (int i=0; i<20; ++i) {
+    auto& words=schedule[i%4];
+    const auto wk=vaddq_u32(words, vdupq_n_u32(k[i/5]));
+    if (i<16) {
+      const auto next=vsha1su0q_u32(words, schedule[(i+1)%4], schedule[(i+2)%4]);
+      words=vsha1su1q_u32(next, schedule[(i+3)%4]);
+    }
+    const U32 nextE=vsha1h_u32(vgetq_lane_u32(abcd, 0));
+    if (i<5) abcd=vsha1cq_u32(abcd, e, wk);
+    else if (i>=10 && i<15) abcd=vsha1mq_u32(abcd, e, wk);
+    else abcd=vsha1pq_u32(abcd, e, wk);
+    e=nextE;
+  }
+  vst1q_u32(h, vaddq_u32(vld1q_u32(h), abcd));
+  h[4]+=e;
+}
+#endif
+
 // Hash 1 block of 64 bytes
 void SHA1::process() {
-  U32 a=h[0], b=h[1], c=h[2], d=h[3], e=h[4];
   static const U32 k[4]={0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6};
+#ifdef ZPAQ_APPLE_ARM_CRYPTO
+  static const bool accelerated=zpaq_detail::armFeature("hw.optional.arm.FEAT_SHA1");
+  if (accelerated) return sha1Arm(h, w, k);
+#endif
+  U32 a=h[0], b=h[1], c=h[2], d=h[3], e=h[4];
   #define f(a,b,c,d,e,i) \
     if (i>=16) \
       w[(i)&15]^=w[(i-3)&15]^w[(i-8)&15]^w[(i-14)&15], \

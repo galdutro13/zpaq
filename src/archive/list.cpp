@@ -22,17 +22,19 @@ static bool compareFragmentList(FileMap::const_iterator p, FileMap::const_iterat
 // deletions does not reserve a listing slot for every tombstone.
 static size_t sumDirectorySizes(FileMap& entries) {
   size_t live=0;
+  // FileMap orders a directory before its contiguous range of descendants.
+  // Keep only the ancestors present in this (possibly filtered) map.
+  vector<FileMap::iterator> parents;
   for (auto p=entries.begin(); p!=entries.end(); ++p) {
     if (p->second.date) ++live;
-    int len=p->first.size();
-    if (len>0 && p->first[len]!='/') {
-      for (int j=0; j<len; ++j) {
-        if (p->first[j]=='/') {
-          FileMap::iterator q=entries.find(p->first.substr(0, j+1));
-          if (q!=entries.end())
-            q->second.size+=p->second.size;
-        }
-      }
+    while (!parents.empty() && !p->first.starts_with(parents.back()->first))
+      parents.pop_back();
+    for (auto parent : parents)
+      parent->second.size+=p->second.size;
+    if (p->first.ends_with('/')) {
+      // The original prefix scan included a directory's own trailing slash.
+      p->second.size+=p->second.size;
+      parents.push_back(p);
     }
   }
   return live;
@@ -59,9 +61,15 @@ static void orderFiles(const Options& options, ArchiveState& state,
     }
   }
 
-  // Sort
-  if (options.summary>0)
-    sort(filelist.begin(), filelist.end(), compareFragmentList);
+  // Only the first K entries are inspected in summary mode. Sorting the
+  // entire list is faster once the heap would hold a large fraction of it.
+  if (options.summary>0) {
+    const size_t k=options.summary;
+    if (k<=filelist.size()/8)
+      std::partial_sort(filelist.begin(), filelist.begin()+k, filelist.end(), compareFragmentList);
+    else
+      sort(filelist.begin(), filelist.end(), compareFragmentList);
+  }
 }
 
 // List contents

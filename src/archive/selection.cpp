@@ -22,25 +22,35 @@ inline int tolowerW(int c) {
 // Match * in a to any string in b.
 // In Windows, not case sensitive.
 static bool ispath(const char* a, const char* b) {
-  for (; *a; ++a, ++b) {
-    const int ca=tolowerW(*a);
-    const int cb=tolowerW(*b);
-    if (ca=='*') {
-      while (true) {
-        if (ispath(a+1, b)) return true;
-        if (!*b) return false;
-        ++b;
+  const char* suffix=nullptr;
+  const char* next=nullptr;
+  for (;;) {
+    // Compare literal runs and single-byte wildcards directly.
+    for (; *a && *a!='*'; ++a, ++b) {
+      if (tolowerW(*a)==tolowerW(*b)) {
+        if (*a=='/' && !a[1]) return true;
       }
+      else if (*a!='?' || !*b) break;
     }
-    else if (ca=='?') {
-      if (*b==0) return false;
+    if (!*a && (!*b || *b=='/')) return true;
+    if (*a=='*') {
+      do ++a; while (*a=='*');
+      if (!*a) return true;
+      suffix=a;
+      next=b;
     }
-    else if (ca==cb && ca=='/' && a[1]==0)
-      return true;
-    else if (ca!=cb)
-      return false;
+    else if (!suffix) return false;
+
+    // Retry only the suffix following the last star. It can start on
+    // either side of a slash, so skip just the impossible first bytes.
+    if (*suffix!='?') {
+      while (*next && tolowerW(*next)!=tolowerW(*suffix)) ++next;
+    }
+    if (!*next) return false;
+    if (*suffix=='/' && !suffix[1]) return true;
+    a=suffix+1;
+    b=++next;
   }
-  return *b==0 || *b=='/';
 }
 
 // return a/b such that there is exactly one "/" in between, and

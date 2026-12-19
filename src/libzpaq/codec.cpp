@@ -1,5 +1,6 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include <algorithm>
 
 namespace libzpaq {
 
@@ -68,6 +69,48 @@ int Decoder::decompress() {
     --curr;
     return get();
   }
+}
+
+// The loaded program stays active until the next block. EOS is an
+// input to PCOMP, and its output belongs to the segment being closed.
+static void runProgram(ZPAQL& z, int c) {
+  z.run(c);
+  if (c<0) z.flush();
+}
+
+// Consume only the buffered part of this frame. The scalar path handles
+// frame headers, refills, and the exact EOF protocol.
+bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
+  assert(!pr.isModeled());
+  while (n) {
+    if (!curr || rpos==wpos) {
+      const int c=decompress();
+      if (program) runProgram(output, c);
+      else output.outc(c);
+      if (c<0) return false;
+      if (n>0) --n;
+      continue;
+    }
+    int count=std::min(curr, wpos-rpos);
+    if (n>0) count=std::min(count, n);
+    if (program) {
+      // Advance before each call, since PCOMP can invoke the output writer.
+      for (int i=0; i<count; ++i) {
+        --curr;
+        output.run(U8(buf[rpos++]));
+      }
+    }
+    else {
+      count=std::min(count, output.outbuf.isize()-output.bufptr);
+      memcpy(&output.outbuf[output.bufptr], &buf[rpos], count);
+      rpos+=count;
+      curr-=count;
+      output.bufptr+=count;
+      if (output.bufptr==output.outbuf.isize()) output.flush();
+    }
+    if (n>0) n-=count;
+  }
+  return true;
 }
 
 // Find end of compressed data and return next byte
@@ -151,8 +194,7 @@ int PostProcessor::write(int c) {
       }
       break;
     case 5:  // PROG ... data
-      z.run(c);
-      if (c<0) z.flush();
+      runProgram(z, c);
       break;
   }
   return state;
@@ -248,6 +290,12 @@ bool Decompresser::decompress(int n) {
   while ((pp.getState()&3)!=1)
     pp.write(dec.decompress());
 
+  if (!dec.pr.isModeled()) {
+    if (dec.copyUnmodeled(pp.z, n, pp.getState()!=PASS_THROUGH)) return true;
+    state=SEGEND;
+    return false;
+  }
+
   // The output mode stays fixed after loading PCOMP. Select a sink once
   // per call and keep the partial-read and end-of-segment rules together.
   const auto decode = [this, &n](auto emit) {
@@ -264,7 +312,8 @@ bool Decompresser::decompress(int n) {
   };
   if (pp.getState()==PASS_THROUGH)
     return decode([this](int c) { pp.z.outc(c); });
-  return decode([this](int c) { pp.write(c); });
+  assert(pp.getState()==5);
+  return decode([this](int c) { runProgram(pp.z, c); });
 }
 
 // Read end of block. If a SHA1 checksum is present, write 1 and the
@@ -369,6 +418,16 @@ void Encoder::compress(int c) {
     }
     if (c>=0) buf[low++]=c;
   }
+}
+
+// Fill only the current frame. compress(c) still handles crossing the
+// boundary, including the writer callback before the next byte or EOS.
+int Encoder::fillUnmodeled(const char* data, int size) {
+  if (pr.isModeled() || low==buf.size()) return 0;
+  const int count=std::min(size, buf.isize()-int(low));
+  memcpy(&buf[low], data, count);
+  low+=count;
+  return count;
 }
 
 }  // namespace libzpaq

@@ -1,5 +1,7 @@
 // Isolate serialization, block setup and transforms from process and file I/O.
 #include "archive/journal.h"
+#include "archive/io.h"
+#include "archive/selection.h"
 #include <chrono>
 #include <cstdio>
 #include <numeric>
@@ -53,6 +55,73 @@ int main(int argc, char** argv) {
       compressor.endBlock();
     }
     elapsed = Clock::now() - start;
+  }
+  else if (operation == "seek" && argc == 3) {
+    const int count = std::stoi(argv[2]);
+    if (count != 1 && count != 10 && count != 100) return 2;
+    const std::string pattern = "part-???.bin";
+    std::string part(16384, 0);
+    for (int i = 0; i < count; ++i) {
+      auto path = zpaq::subpart(pattern, i + 1);
+      std::FILE* f = std::fopen(path.c_str(), "wb");
+      for (int j = 0; j < int(part.size()); ++j) part[j] = char(i + j);
+      if (!f || std::fwrite(part.data(), 1, part.size(), f) != part.size() || std::fclose(f))
+        return 3;
+    }
+    {
+      zpaq::InputArchive reader(pattern.c_str());
+      std::string bytes(4096, 0);
+      const auto start = Clock::now();
+      for (int i = 0; i < int(bytes.size()); ++i) {
+        const int index = (i / 8 * 37) % count;
+        reader.seek(index * part.size() + (i * 1297) % part.size(), SEEK_SET);
+        if (reader.read(&bytes[i], 1) != 1) return 3;
+      }
+      elapsed = Clock::now() - start;
+      for (int i = 0; i < int(bytes.size()); ++i)
+        if (bytes[i] != char((i / 8 * 37) % count + (i * 1297) % part.size())) return 4;
+      archive.write(bytes.data(), int(bytes.size()));
+    }
+    for (int i = 1; i <= count; ++i)
+      if (std::remove(zpaq::subpart(pattern, i).c_str())) return 3;
+  }
+  else if (operation == "match" && argc == 3) {
+    const std::string_view kind(argv[2]);
+    zpaq::Options options;
+    if (kind == "literal") options.onlyfiles.push_back("data/document-00000000.bin");
+    else if (kind == "simple") options.onlyfiles.push_back("data/*.bin");
+    else if (kind == "stars") options.onlyfiles.push_back("*0*0*0*0*0*0*nomatch");
+    else return 2;
+    std::vector<std::string> names;
+    const int n = kind == "stars" ? 4096 : 150000;
+    for (int i = 0; i < n; ++i) names.push_back("data/document-" + zpaq::itos(i, 8) + ".bin");
+    int selected = 0;
+    const auto start = Clock::now();
+    for (const auto& name : names) selected += zpaq::isSelected(options, name.c_str());
+    elapsed = Clock::now() - start;
+    if (selected != (kind == "simple" ? n : kind == "literal" ? 1 : 0)) return 3;
+    zpaq::puti<4>(archive, selected);
+  }
+  else if (operation == "sha1" || operation == "sha1-byte" || operation == "aes") {
+    std::mt19937 random(715);
+    std::string bytes(2 * 1024 * 1024 + 3, 0);
+    for (auto& byte : bytes) byte = char(random() & 255);
+    if (operation == "aes") {
+      AES_CTR cipher(bytes.data(), 32);
+      const auto start = Clock::now();
+      cipher.encrypt(bytes.data() + 1, int(bytes.size()) - 1, 13);
+      elapsed = Clock::now() - start;
+      archive.write(bytes.data(), int(bytes.size()));
+    }
+    else {
+      SHA1 hash;
+      const auto start = Clock::now();
+      if (operation == "sha1") hash.write(bytes.data() + 1, bytes.size() - 1);
+      else for (size_t i = 1; i < bytes.size(); ++i) hash.put(U8(bytes[i]));
+      const char* digest = hash.result();
+      elapsed = Clock::now() - start;
+      archive.write(digest, 20);
+    }
   }
   else {
     if (argc != 4 || (operation != "encode" && operation != "decode")) return 2;

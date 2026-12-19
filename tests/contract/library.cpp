@@ -6,6 +6,7 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 using namespace libzpaq;
 using std::string;
@@ -371,7 +372,7 @@ void segments() {
 
 // A loaded PCOMP program persists across calls and segments. OUT, HALT
 // emits 0xff for the end marker, even when the segment has no input.
-void postprocessedSegments() {
+void postprocessedSegments(bool program) {
   StringBuffer stream;
   Compressor c;
   c.setOutput(&stream);
@@ -382,11 +383,11 @@ void postprocessedSegments() {
     Input input(payload);
     c.setInput(&input);
     c.startSegment();
-    if (i == 0) c.postProcess("\x39\x38", 2);
+    if (i == 0 && program) c.postProcess("\x39\x38", 2);
     CHECK(!c.compress());
     SHA1 expected;
     expected.write(payload.data(), payload.size());
-    expected.put(255);
+    if (program) expected.put(255);
     c.endSegment(expected.result());
   }
   c.endBlock();
@@ -404,12 +405,210 @@ void postprocessedSegments() {
     CHECK(d.decompress(0) && out.data.empty());
     if (!payload.empty()) CHECK(d.decompress(1));
     while (d.decompress(17)) {}
-    CHECK(out.data == payload + char(255));
+    CHECK(out.data == (program ? payload + char(255) : payload));
     char checksum[21];
     d.readSegmentEnd(checksum);
     CHECK(checksum[0] == 1 && !memcmp(checksum + 1, hash.result(), 20));
   }
   CHECK(!d.findFilename() && !d.findBlock());
+}
+
+// Track observable Reader/Writer boundaries as well as the resulting bytes.
+// A full encoder frame is pending until the next byte or the segment end.
+// The decoder flushes full 16 KiB output buffers immediately, including a
+// final zero-byte callback if the payload ends exactly on a boundary.
+void unmodeledFrames() {
+  struct Chunked: Input {
+    int limit;
+    Chunked(const string& s, int n): Input(s), limit(n) {}
+    int read(char* p, int n) override {
+      return Reader::read(p, n<limit ? n : limit);
+    }
+  };
+  struct Trace: Output {
+    std::vector<int> writes;
+    void write(const char* p, int n) override {
+      writes.push_back(n);
+      data.append(p, n);
+    }
+  };
+  for (int n : {0, 1, 17, 16383, 16384, 16385, 65534, 65535, 65536, 65537, 131072}) {
+    string data;
+    for (int i=0; i<n; ++i) data+=char(i*31+7);
+    SHA1 expected;
+    expected.write(data.data(), n);
+    const string digest(expected.result(), 20);
+    string encoded;
+    for (bool verify : {false, true}) {
+      Trace output;
+      Chunked input(data, verify ? 17 : 16384);
+      Compressor c;
+      c.setInput(&input);
+      c.setOutput(&output);
+      c.setVerify(verify);
+      c.startBlock("comp 0 0 0 0 0 hcomp halt end", nullptr);
+      c.startSegment("data", "comment");
+      output.writes.clear();
+      CHECK(c.compress(0) && !input.pos);
+      CHECK(c.compress(n) && input.pos==size_t(n));
+      CHECK(output.writes==std::vector<int>(n/65536, 65536));
+      CHECK(!c.compress());
+      if (verify) {
+        int64_t size=0;
+        CHECK(!memcmp(c.endSegmentChecksum(&size), digest.data(), 20));
+        CHECK(size==n);
+      }
+      else c.endSegment(digest.data());
+      c.endBlock();
+      std::vector<int> lengths(n/65536, 65536);
+      lengths.push_back(n%65536+1);
+      CHECK(output.writes==lengths);
+      if (verify) CHECK(encoded==output.data);
+      else encoded=output.data;
+    }
+
+    // Skipping must resume from the precise unread position, even when
+    // the request ended on the last payload byte or crossed a frame.
+    if (n>=17) {
+      Input source(encoded);
+      Decompresser skip;
+      skip.setInput(&source);
+      CHECK(skip.findBlock() && skip.findFilename());
+      skip.readComment();
+      CHECK(skip.decompress(n>65536 ? 65536 : 17));
+      char saved[21];
+      skip.readSegmentEnd(saved);
+      CHECK(saved[0]==1 && !memcmp(saved+1, digest.data(), 20));
+      CHECK(!skip.findFilename() && !skip.findBlock());
+    }
+
+    for (int chunk : {1, 17, 65536}) {
+      Chunked source(encoded, chunk);
+      Trace output;
+      Decompresser d;
+      SHA1 actual;
+      d.setInput(&source);
+      d.setOutput(&output);
+      d.setSHA1(&actual);
+      CHECK(d.findBlock() && d.findFilename());
+      d.readComment();
+      CHECK(d.decompress(0) && output.writes.empty());
+      if (n>=17) CHECK(d.decompress(1) && d.decompress(16) && d.decompress(n-17));
+      else CHECK(d.decompress(n));
+      std::vector<int> lengths(n/16384, 16384);
+      CHECK(output.writes==lengths);
+      CHECK(!d.decompress(1));
+      lengths.push_back(n%16384);
+      CHECK(output.writes==lengths && output.data==data);
+      char saved[21];
+      d.readSegmentEnd(saved);
+      CHECK(saved[0]==1 && !memcmp(saved+1, digest.data(), 20));
+      CHECK(!memcmp(actual.result(), digest.data(), 20));
+      CHECK(!d.findFilename() && !d.findBlock());
+    }
+  }
+}
+
+void cryptoSlices(std::ostream* trace=nullptr) {
+  string data;
+  for (int i=0; i<16387; ++i) data+=char(i*73+29);
+  for (int n : {0, 1, 55, 56, 63, 64, 65, 127, 128, 129, 16384}) {
+    SHA1 reference;
+    for (int i=0; i<n; ++i) reference.put(U8(data[i+1]));
+    const string digest(reference.result(), 20);
+    if (trace) trace->write(digest.data(), digest.size());
+    for (int begin : {0, 1, 15, 31, 63, 64}) {
+      if (begin>n) continue;
+      SHA1 actual;
+      for (int i=0; i<begin; ++i) actual.put(U8(data[i+1]));
+      actual.write(data.data()+1+begin, n-begin);
+      CHECK(actual.usize()==uint64_t(n));
+      CHECK(!memcmp(actual.result(), digest.data(), 20));
+      CHECK(actual.usize()==0);
+    }
+  }
+
+  // Check unaligned buffers, partial final blocks, and the carry from
+  // the low 32 bits of the AES counter at byte offset 2^36.
+  for (int keySize : {16, 24, 32}) {
+    AES_CTR cipher(data.data()+1, keySize, data.data()+3);
+    for (U64 start : {U64(0), U64(1), U64(15), U64(16), (U64(1)<<36)-7}) {
+      for (int n : {0, 1, 15, 16, 17, 63, 64, 65, 16384}) {
+        string whole=data;
+        cipher.encrypt(whole.data()+1, n, start);
+        if (trace) trace->write(whole.data()+1, n);
+        CHECK(whole[0]==data[0] && whole.substr(n+1)==data.substr(n+1));
+        for (int i=0; i<n; ) {
+          const int chunk=n-i>13 ? 13 : n-i;
+          cipher.encrypt(whole.data()+1+i, chunk, start+i);
+          i+=chunk;
+        }
+        CHECK(whole==data);
+      }
+    }
+  }
+}
+
+// A short read, temporary EOF, or a failing sink must be observed at the
+// same point even when an entire frame fits in a single buffer.
+void codecCallbacks() {
+  struct InterruptedInput: Input {
+    using Input::Input;
+    int requests=0;
+    int read(char* p, int n) override {
+      ++requests;
+      if (requests==2) return 0;
+      return Reader::read(p, n<17 ? n : 17);
+    }
+  };
+  struct InvalidInput: Reader {
+    int get() override { return -1; }
+    int read(char*, int n) override { return n+1; }
+  };
+  struct Reject: Output {
+    int count=0;
+    void write(const char*, int n) override {
+      count=n;
+      throw Failure("write interrupted");
+    }
+  };
+  const string payload(65536, 'x');
+  InterruptedInput input(payload);
+  StringBuffer archive;
+  Compressor c;
+  c.setInput(&input);
+  c.setOutput(&archive);
+  c.startBlock("comp 0 0 0 0 0 hcomp halt end", nullptr);
+  c.startSegment();
+  CHECK(!c.compress() && input.pos==17);
+  CHECK(c.compress(65536-17) && input.pos==65536);
+  c.endSegment();
+  c.endBlock();
+  Output restored;
+  decompress(&archive, &restored);
+  CHECK(restored.data==payload);
+
+  InvalidInput invalid;
+  Reject sink;
+  Compressor second;
+  second.setOutput(&sink);
+  second.setInput(&invalid);
+  second.startBlock("comp 0 0 0 0 0 hcomp halt end", nullptr);
+  second.startSegment();
+  expectError([&] { second.compress(17); }, "invalid read size");
+  Input all(payload);
+  second.setInput(&all);
+  expectError([&] { second.compress(); }, "write interrupted");
+  CHECK(sink.count==65536 && all.pos==payload.size());
+
+  Input encoded(bytes(archive));
+  expectError([&] { decompress(&encoded, &sink); }, "write interrupted");
+  CHECK(sink.count==16384);
+  Input cut(bytes(archive).substr(0, archive.size()-100));
+  Output prefix;
+  expectError([&] { decompress(&cut, &prefix); }, "missing end of segment marker");
+  CHECK(prefix.data==payload.substr(0, prefix.data.size()));
+  CHECK(prefix.data.size()>16384 && prefix.data.size()<payload.size());
 }
 
 void transformBoundaries() {
@@ -575,12 +774,20 @@ int main(int argc, char** argv) {
       std::cout << out.data;
       return 0;
     }
+    if (argc == 2 && string(argv[1]) == "--crypto-trace") {
+      cryptoSlices(&std::cout);
+      return std::cout ? 0 : 1;
+    }
     buffers();
     crypto();
     postProcessor();
     builtinModels();
     segments();
-    postprocessedSegments();
+    postprocessedSegments(true);
+    postprocessedSegments(false);
+    unmodeledFrames();
+    codecCallbacks();
+    cryptoSlices();
     transformBoundaries();
     methods();
     language();

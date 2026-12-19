@@ -179,7 +179,8 @@ bool Compressor::compress(int n) {
     if (nr<0 || nr>BUFSIZE || nr>nbuf) error("invalid read size");
     if (nr<=0) return false;
     if (n>=0) n-=nr;
-    for (int i=0; i<nr; ++i) {
+    const int stored=verify ? 0 : enc.fillUnmodeled(buf, nr);
+    for (int i=stored; i<nr; ++i) {
       int ch=U8(buf[i]);
       enc.compress(ch);
       if (verify) {

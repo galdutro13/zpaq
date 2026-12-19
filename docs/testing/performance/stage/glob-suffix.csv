@@ -1,0 +1,13 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+filter-literal,ms,8,4.862,12.574938,13.046521,2.586,0,8,11.403125,11.350875,-0.887,6,2,inconclusive
+filter-literal,cpu_ms,8,3.346,11.2575,11.568,1.356,0,8,10.15,10.115,-0.073,4,4,inconclusive
+filter-literal,rss_MiB,8,0.0,2.125,2.125,0.0,0,0,2.125,2.125,0.0,0,0,inconclusive
+filter-simple,ms,8,0.794,14.596604,14.443687,0.684,3,5,13.479249,13.275605,-0.849,6,2,inconclusive
+filter-simple,cpu_ms,8,1.111,13.0975,12.994,1.192,2,6,12.1475,11.953,-0.813,6,2,inconclusive
+filter-simple,rss_MiB,8,0.0,2.8125,2.8125,0.0,1,0,2.8125,2.8125,0.0,0,0,inconclusive
+filter-stars,ms,8,1.376,13.808291,12.169958,-11.492,8,0,13.84275,12.121125,-11.041,8,0,lower
+filter-stars,cpu_ms,8,1.469,12.402,11.015,-11.353,8,0,12.508,10.914,-11.346,8,0,lower
+filter-stars,rss_MiB,8,0.0,2.125,2.125,0.0,0,0,2.125,2.125,0.0,1,0,inconclusive
+filtered-index,ms,8,0.355,208.652979,212.515167,1.499,1,7,246.844375,251.270541,2.073,0,8,higher
+filtered-index,cpu_ms,8,0.316,206.9755,210.778,1.493,1,7,244.515,248.523,1.872,0,8,higher
+filtered-index,rss_MiB,8,0.0,2.1875,2.1875,0.0,0,2,2.1875,2.21875,0.0,0,3,inconclusive

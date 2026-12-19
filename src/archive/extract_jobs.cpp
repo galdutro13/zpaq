@@ -4,6 +4,8 @@
 #include "archive/selection.h"
 #include "archive/progress.h"
 #include "platform/encoding.h"
+#include <bit>
+#include <new>
 
 namespace zpaq {
 
@@ -16,7 +18,7 @@ bool ExtractJob::selectBlock(size_t& next) {
     size_t k=i+next;
     if (k>=count) k-=count;
     Block& block=state.blocks[k];
-    if (block.state==Block::State::READY && block.size>0 && block.usize>=0) {
+    if (block.ready()) {
       block.state=Block::State::WORKING;
       next=k;
       return true;
@@ -25,18 +27,24 @@ bool ExtractJob::selectBlock(size_t& next) {
   return false;
 }
 
-void decompressThread(ExtractJob& job) {
+void decompressThread(ExtractJob& job, const InputKey& key) {
   int jobNumber;
   {
     std::lock_guard<std::mutex> guard(job.mutex);
     jobNumber=++job.job;
   }
 
-  InputArchive in(job.options.archive.c_str(), job.options.password);
+  InputArchive in(job.options.archive.c_str(), job.options.password, &key);
   if (!in.isopen()) return;
-  StringBuffer out;
   size_t next=0;
-  while (job.selectBlock(next)) {
+  if (!job.selectBlock(next)) return;
+  // Avoid reallocating the first complete block in small increments on
+  // every reader. Round up for reuse and leave room for a first write
+  // exactly at the boundary. Larger or partial blocks grow on demand.
+  const Block& firstBlock=job.state.blocks[next];
+  const bool smallBlock=firstBlock.size==firstBlock.frags && firstBlock.usize<=(1<<20);
+  StringBuffer out(smallBlock ? std::bit_ceil(unsigned(firstBlock.usize))+1 : 0);
+  do {
     Block& b=job.state.blocks[next];
 
     // Get uncompressed size of block
@@ -49,6 +57,7 @@ void decompressThread(ExtractJob& job) {
     }
 
     // Decompress
+    std::unique_ptr<uint32_t[]> offsets;
     double mem=0;  // how much memory used to decompress
     try {
       assert(b.start>0);
@@ -95,6 +104,10 @@ void decompressThread(ExtractJob& job) {
 
       // Verify fragment checksums if present
       auto remaining=out.view();
+      // Reordered references can otherwise rescan the entire prefix on
+      // every write. Keep short blocks and verification-only runs direct.
+      if (!job.options.dotest && b.size>=64 && remaining.size()<=UINT32_MAX)
+        offsets.reset(new (std::nothrow) uint32_t[b.size]);
       libzpaq::SHA1 sha1;
       assert(b.extracted==0);
       for (unsigned j=b.start; j<b.start+b.size; ++j) {
@@ -102,6 +115,7 @@ void decompressThread(ExtractJob& job) {
         const auto& fragment=job.state.fragments[j];
         const size_t size=fragment.usize;
         if (size>remaining.size()) error("Incomplete decompression");
+        if (offsets) offsets[j-b.start]=uint32_t(out.size()-remaining.size());
         sha1.write(remaining.data(), size);
         remaining=remaining.subspan(size);
         if (memcmp(sha1.result(), fragment.sha1, sizeof(fragment.sha1))) {
@@ -148,6 +162,7 @@ void decompressThread(ExtractJob& job) {
       // Look for pointers to this block
       const vector<unsigned>& ptr=p->second.ptr;
       int64_t offset=0;  // write offset
+      int64_t position=-1;  // unknown if resuming an open file from another block
       for (unsigned j=0; j<ptr.size(); ++j) {
         if (ptr[j]<b.start || ptr[j]>=b.start+b.extracted) {
           offset+=job.state.fragments[ptr[j]].usize;
@@ -199,25 +214,16 @@ void decompressThread(ExtractJob& job) {
             job.outf.open(filename.c_str(), RBPLUS);  // update existing file
           if (!job.options.dotest && !job.outf) break;  // skip errors
           job.lastdt=p;
+          position=0;  // both WB and RBPLUS open at the beginning
           assert(job.options.dotest || job.outf);
         }
         assert(job.lastdt==p);
 
-        // Find block offset of fragment
-        uint64_t q=0;  // fragment offset from start of block
-        for (unsigned k=b.start; k<ptr[j]; ++k) {
-          assert(k>0);
-          assert(k<job.state.fragments.size());
-          if (job.state.fragments[k].usize<0) error("streaming fragment in file");
-          assert(job.state.fragments[k].usize>=0);
-          q+=job.state.fragments[k].usize;
-        }
-        assert(q+job.state.fragments[ptr[j]].usize<=out.size());
-
         // Combine consecutive fragments into a single write
         assert(offset>=0);
         ++p->second.data;
-        uint64_t usize=job.state.fragments[ptr[j]].usize;
+        const unsigned first=ptr[j];
+        uint64_t usize=job.state.fragments[first].usize;
         assert(usize<=0x7fffffff);
         assert(b.start+b.size<=job.state.fragments.size());
         while (j+1<ptr.size() && ptr[j+1]==ptr[j]+1
@@ -230,15 +236,28 @@ void decompressThread(ExtractJob& job) {
           usize+=job.state.fragments[ptr[++j]].usize;
         }
         assert(usize<=0x7fffffff);
-        assert(q+usize<=out.size());
+        if (!job.options.dotest) {
+          // The checksum pass validated all lengths before any write.
+          // Fall back to summation if there is no auxiliary table.
+          uint64_t q=0;
+          if (offsets) q=offsets[first-b.start];
+          else {
+            for (unsigned k=b.start; k<first; ++k)
+              q+=job.state.fragments[k].usize;
+          }
+          assert(q+usize<=out.size());
 
-        // Write the merged fragment unless they are all zeros and it
-        // does not include the last fragment.
-        uint64_t nz=q;  // first nonzero byte in fragments to be written
-        while (nz<q+usize && out.c_str()[nz]==0) ++nz;
-        if (!job.options.dotest && (nz<q+usize || j+1==ptr.size())) {
-          fseeko(job.outf.get(), offset, SEEK_SET);
-          fwrite(out.c_str()+q, 1, usize, job.outf.get());
+          // Skip all-zero ranges except the final one, which sets the size.
+          uint64_t nz=q;
+          if (j+1<ptr.size())
+            while (nz<q+usize && out.c_str()[nz]==0) ++nz;
+          if (nz<q+usize || j+1==ptr.size()) {
+            // Consecutive output ranges need no seek (which flushes stdio).
+            // A hole or unsuccessful write requires an explicit reposition.
+            const bool positioned=position==offset || fseeko(job.outf.get(), offset, SEEK_SET)==0;
+            const size_t written=fwrite(out.c_str()+q, 1, usize, job.outf.get());
+            position=positioned && written==usize ? offset+int64_t(usize) : -1;
+          }
         }
         offset+=usize;
         {
@@ -266,7 +285,7 @@ void decompressThread(ExtractJob& job) {
         }
       } // end for j
     } // end for ip
-  }
+  } while (job.selectBlock(next));
 }
 
 }  // namespace zpaq

@@ -1,0 +1,7 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+restore-post-lz,ms,8,0.619,21.38425,21.145771,-1.32,7,1,21.400792,21.039292,-1.306,5,3,inconclusive
+restore-post-lz,cpu_ms,8,0.62,19.885,19.604,-1.767,7,1,19.9355,19.5255,-2.279,6,2,inconclusive
+restore-post-lz,rss_MiB,8,0.0,2.609375,2.554688,-2.388,8,0,2.609375,2.546875,-2.686,8,0,lower
+restore-post-bwt,ms,8,4.054,63.286313,68.391958,5.893,1,7,63.888334,66.410416,3.176,1,7,inconclusive
+restore-post-bwt,cpu_ms,8,3.896,61.5835,66.577,6.151,0,8,61.9305,64.6885,3.181,1,7,inconclusive
+restore-post-bwt,rss_MiB,8,0.0,3.953125,3.890625,-1.581,8,0,3.953125,3.890625,-1.581,8,0,lower

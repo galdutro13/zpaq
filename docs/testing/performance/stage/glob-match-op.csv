@@ -1,0 +1,4 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+literal,ms,21,1.897,2.081208,1.666459,-19.806,21,0,2.140458,1.501916,-30.591,21,0,lower
+simple,ms,21,6.32,5.395958,1.926375,-64.338,21,0,5.403291,1.9025,-64.746,21,0,lower
+stars,ms,21,6.998,1.653583,0.074458,-95.312,21,0,1.6725,0.079084,-95.311,21,0,lower

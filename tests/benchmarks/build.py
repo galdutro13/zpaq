@@ -11,15 +11,16 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "855cd22c45735d4ce3144ad4dc1237791a074282"
 CPP23 = "53b77318d37db748c9df0b4f08b537d1dcd0338b"
+PERF = "53a9dab446d03aaab912a85af325a810d3d852f4"
 SOURCES = ("Makefile", "libzpaq.h", "src", "third_party")
 FLAGS = "-O3 -march=native"
 PLATFORM = "-Dunix -DNOJIT"
 STANDARDS = {"A": "c++14", "B": "c++23", "C": "c++23"}
-COMPARISONS = {"standard": "AB", "code": "BC", "total": "AC", "meta": "BC"}
+COMPARISONS = {"standard": "AB", "code": "BC", "total": "AC", "meta": "BC", "perf": "BC"}
 
 
 def reference_for(comparison):
-    return CPP23 if comparison == "meta" else BASE
+    return {"meta": CPP23, "perf": PERF}.get(comparison, BASE)
 
 
 def sha(path):
@@ -40,12 +41,13 @@ def power_source():
 
 def environment(reference):
     harness = [*Path(__file__).parent.glob("*.py"), *Path(__file__).parent.glob("*.cpp"),
-               ROOT / "tests/support/normalization.py"]
+               ROOT / "tests/support/normalization.py", ROOT / "tests/support/fragments.py"]
     return dict(system=platform.platform(), cpu=output("sysctl", "-n", "machdep.cpu.brand_string"),
                 model=output("sysctl", "-n", "hw.model"),
                 cores=os.cpu_count(), ram=output("sysctl", "-n", "hw.memsize"),
                 compiler=output("clang++", "--version"), flags=FLAGS + " " + PLATFORM + " -pthread",
                 locale=os.environ["LC_ALL"], timezone=os.environ["TZ"],
+                source_date_epoch=os.environ.get("SOURCE_DATE_EPOCH"),
                 load=os.getloadavg(), power=power_source(),
                 python=platform.python_version(), revision=output("git", "rev-parse", "HEAD"),
                 reference=reference, seed=715, harness={p.name: sha(p) for p in sorted(harness)})

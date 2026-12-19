@@ -1,0 +1,13 @@
+case,base,selected,prepared
+readers-00-plain-t1,0,0,0
+readers-00-plain-t8,0,0,0
+readers-00-encrypted-t1,2,2,1
+readers-00-encrypted-t8,9,2,1
+readers-s0-plain-t1,0,0,0
+readers-s0-plain-t8,0,0,0
+readers-s0-encrypted-t1,3,2,1
+readers-s0-encrypted-t8,10,2,1
+keys-00-plain-t1,0,0,0
+keys-00-plain-t8,0,0,0
+keys-00-encrypted-t1,2,2,1
+keys-00-encrypted-t8,9,9,1

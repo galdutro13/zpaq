@@ -1,6 +1,7 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "archive/io.h"
 #include "common/decimal.h"
+#include <algorithm>
 
 namespace zpaq {
 
@@ -27,36 +28,33 @@ void InputArchive::seek(int64_t p, int whence) {
   // Compute new offset
   if (whence==SEEK_SET) off=p;
   else if (whence==SEEK_CUR) off+=p;
-  else if (whence==SEEK_END) {
-    off=p;
-    for (auto size : sz) off+=size;
-  }
+  else if (whence==SEEK_END) off=ends.back()+p;
 
   // Optimization for single file to avoid close and reopen
-  if (sz.size()==1) {
+  if (ends.size()==1) {
     fseeko(fp.get(), off, SEEK_SET);
     return;
   }
 
-  // Seek across multiple files
-  assert(sz.size()>1);
-  int64_t sum=0;
-  unsigned i;
-  for (i=0;; ++i) {
-    sum+=sz[i];
-    if (sum>off || i+1>=sz.size()) break;
+  // At a boundary select the following nonempty part. Keeping the last
+  // part as the sentinel also handles EOF and trailing empty parts.
+  const auto it=std::upper_bound(ends.begin(), ends.end()-1, off);
+  const size_t index=it-ends.begin();
+  if (index!=current) {
+    const string next=subpart(fn, index+1);
+    fp.open(next.c_str(), RB);
+    if (!fp) ioerr(next.c_str());
+    current=index;
   }
-  const string next=subpart(fn, i+1);
-  fp.open(next.c_str(), RB);
-  if (!fp) ioerr(next.c_str());
-  fseeko(fp.get(), off-sum, SEEK_END);
+  fseeko(fp.get(), off-*it, SEEK_END);
 }
 
 // Open for input. Decrypt with password and using the salt in the
 // first 32 bytes. If filename has wildcards then assume multi-part
 // and read their concatenation.
 
-InputArchive::InputArchive(const char* filename, const char* password):
+InputArchive::InputArchive(const char* filename, const char* password,
+                           const InputKey* prepared):
     off(0), fn(filename) {
   assert(filename);
 
@@ -68,7 +66,8 @@ InputArchive::InputArchive(const char* filename, const char* password):
     FileHandle part(parti.c_str(), RB);
     if (!part) break;
     fseeko(part.get(), 0, SEEK_END);
-    sz.push_back(ftello(part.get()));
+    const int64_t start=ends.empty() ? 0 : ends.back();
+    ends.push_back(start+ftello(part.get()));
   }
 
   // Open first part
@@ -79,10 +78,18 @@ InputArchive::InputArchive(const char* filename, const char* password):
 
   // Get encryption salt
   if (password) {
-    char salt[32], key[32];
-    if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
-    libzpaq::stretchKey(key, password, salt);
-    aes=std::make_unique<libzpaq::AES_CTR>(key, 32, salt);
+    key.password=password;
+    if (fread(key.salt.data(), 1, key.salt.size(), fp.get())!=key.salt.size())
+      error("cannot read salt");
+    // Each reader owns its cipher and file position. Recheck all salt bytes
+    // on every open, including a file replaced since the index was read.
+    if (prepared && prepared->password==password && prepared->salt==key.salt && prepared->aes)
+      key.aes=std::make_unique<libzpaq::AES_CTR>(*prepared->aes);
+    else {
+      char derived[32];
+      libzpaq::stretchKey(derived, password, key.salt.data());
+      key.aes=std::make_unique<libzpaq::AES_CTR>(derived, 32, key.salt.data());
+    }
     off=32;
   }
 }

@@ -6,6 +6,7 @@
 
 #include "libzpaq.h"
 #include "common/byte_order.h"
+#include "arm_features.h"
 #include <bit>
 #include <stdio.h>
 #ifndef unix
@@ -141,8 +142,32 @@ AES_CTR::AES_CTR(const char* key, int keylen, const char* iv) {
   }
 }
 
+#ifdef ZPAQ_APPLE_ARM_CRYPTO
+// The existing key schedule stores big-endian words in host order. AESE
+// takes the round key before substitution and leaves the final XOR to us.
+static uint8x16_t aesBytes(const U32* words) {
+  return vrev32q_u8(vreinterpretq_u8_u32(vld1q_u32(words)));
+}
+
+__attribute__((target("aes,neon")))
+static void encryptArm(const U32* words, const U32* keys, int rounds, U8* out) {
+  auto state=aesBytes(words);
+  for (int i=0; i<rounds-1; ++i)
+    state=vaesmcq_u8(vaeseq_u8(state, aesBytes(keys+4*i)));
+  state=vaeseq_u8(state, aesBytes(keys+4*(rounds-1)));
+  vst1q_u8(out, veorq_u8(state, aesBytes(keys+4*rounds)));
+}
+#endif
+
 // Encrypt to ct[16]
 void AES_CTR::encrypt(U32 s0, U32 s1, U32 s2, U32 s3, unsigned char* ct) {
+#ifdef ZPAQ_APPLE_ARM_CRYPTO
+  static const bool accelerated=zpaq_detail::armFeature("hw.optional.arm.FEAT_AES");
+  if (accelerated) {
+    const U32 words[]={s0, s1, s2, s3};
+    return encryptArm(words, ek, Nr, ct);
+  }
+#endif
   int r = Nr >> 1;
   U32 *rk = &ek[0];
   U32 t0=0, t1=0, t2=0, t3=0;
@@ -244,10 +269,16 @@ void AES_CTR::encrypt(char* buf, int n, U64 offset) {
   for (U64 i=offset/16; i<=(offset+n)/16; ++i) {
     unsigned char ct[16];
     encrypt(iv0, iv1, i>>32, i, ct);
-    for (int j=0; j<16; ++j) {
-      const int k=i*16-offset+j;
-      if (k>=0 && k<n)
-        buf[k]^=ct[j];
+    // Only the first and last blocks can straddle the requested slice.
+    const U64 start=i*16-offset;
+    if (n>=16 && start<=U64(n-16)) {
+      for (int j=0; j<16; ++j) buf[start+j]^=ct[j];
+    }
+    else {
+      for (int j=0; j<16; ++j) {
+        const int k=start+j;
+        if (k>=0 && k<n) buf[k]^=ct[j];
+      }
     }
   }
 }

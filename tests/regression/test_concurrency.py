@@ -33,7 +33,7 @@ class Concurrency(ArchiveCase):
         self.assertEqual(peaks, [b"5.447", b"5.447"])
 
     def test_queue_wrap_and_shutdown(self):
-        # More blocks than the five slots used by -t3. Both files refer to
+        # More blocks than the slots used by -t3. Both files refer to
         # the same fragments, which must only be stored once.
         data = random.Random(715).randbytes(5 * 1048576)
         for name in ("a", "b"):

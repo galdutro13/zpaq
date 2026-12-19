@@ -42,7 +42,7 @@ def timed(command, cwd):
                 rss_bytes=usage.ru_maxrss)
 
 
-def measure(root, args, log, metadata):
+def pair_runner(root, args, log, metadata):
     a = root / "A"
     b = a if args.mode == "control" else root / "B"
 
@@ -63,9 +63,16 @@ def measure(root, args, log, metadata):
             raise RuntimeError(f"power source changed during {name}, repeat this series")
         print(f"{name}: {count} pairs, {time.monotonic()-started:.1f}s", flush=True)
 
+    return pairs
+
+
+def measure(root, args, log, metadata):
+    a = root / "A"
+    b = a if args.mode == "control" else root / "B"
+    pairs = pair_runner(root, args, log, metadata)
     quick = args.mode == "quick"
     if args.part == "operations":
-        for name, cmd in operations():
+        for name, cmd in getattr(args, "operations", None) or operations():
             metadata["cases"][name] = dict(command=cmd)
 
             def operation(binary):
@@ -95,6 +102,10 @@ def measure(root, args, log, metadata):
     if args.part in ("all", "index"):
         layouts = [(50000, 1, "sorted"), (50000, 64, "sorted"), (5000, 1024, "sorted"),
                    (50000, 1, "renamed"), (50000, 1, "reverse"), (50000, 1, "shuffled")]
+        if getattr(args, "references", False):
+            layouts = layouts[:3]  # Sorted input with 1, 64 or 1024 references per entry.
+        if getattr(args, "extra_index", False):
+            layouts.extend((50000, 1, kind) for kind in ("medium", "long", "filtered"))
         for count, width, layout in layouts:
             for replace in (0, 1):
                 name = ("replace" if replace else "insert") + f"-{count}x{width}"
@@ -138,12 +149,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", choices=("control", "quick", "full"), default="full")
     parser.add_argument("--comparison", choices=COMPARISONS, default="total",
-                        help="use meta for C++23 vs 53b7731, otherwise compare with 855cd22")
+                        help="perf compares against 53a9dab, meta against 53b7731, others against 855cd22")
     parser.add_argument("--part", choices=("cli", "index", "extract", "all", "operations"), default="all")
     parser.add_argument("--output", type=Path, help="new directory for this series")
     args = parser.parse_args()
-    if args.part == "operations" and args.comparison != "meta":
-        parser.error("operations requires --comparison meta")
+    if args.part == "operations" and args.comparison not in ("meta", "perf"):
+        parser.error("operations requires --comparison meta or perf")
     if sys.platform != "darwin":
         parser.error("this protocol uses Darwin wait4 RSS units and macOS hardware metadata")
     os.environ.update(LC_ALL="C", TZ="UTC")

@@ -1,0 +1,566 @@
+{
+  "stage/listing": {
+    "before": "base",
+    "after": "list",
+    "decision": "kept",
+    "cases": 6
+  },
+  "stage/cutoff": {
+    "before": "base",
+    "after": "list",
+    "decision": "kept",
+    "cases": 6
+  },
+  "stage/readers-retry": {
+    "before": "list",
+    "after": "readers",
+    "decision": "discarded",
+    "cases": 12
+  },
+  "stage/readers-scan": {
+    "before": "list",
+    "after": "limited",
+    "decision": "discarded",
+    "cases": 12
+  },
+  "stage/readers": {
+    "before": "list",
+    "after": "selected",
+    "decision": "kept",
+    "cases": 12
+  },
+  "stage/key-job": {
+    "before": "selected",
+    "after": "key",
+    "decision": "discarded",
+    "cases": 12
+  },
+  "stage/key": {
+    "before": "selected",
+    "after": "prepared",
+    "decision": "kept",
+    "cases": 12
+  },
+  "stage/offsets": {
+    "before": "prepared",
+    "after": "offsets",
+    "decision": "kept",
+    "cases": 22
+  },
+  "stage/writes": {
+    "before": "offsets",
+    "after": "cursor",
+    "decision": "kept",
+    "cases": 28
+  },
+  "stage/idle": {
+    "before": "cursor",
+    "after": "idle",
+    "decision": "kept",
+    "cases": 18
+  },
+  "stage/lazy": {
+    "before": "idle",
+    "after": "lazy",
+    "decision": "kept",
+    "cases": 33
+  },
+  "stage/bounded": {
+    "before": "lazy",
+    "after": "bounded",
+    "decision": "kept",
+    "cases": 39
+  },
+  "stage/reuse": {
+    "before": "bounded",
+    "after": "reuse",
+    "decision": "kept",
+    "cases": 39
+  },
+  "stage/parts": {
+    "before": "reuse",
+    "after": "parts",
+    "decision": "kept",
+    "cases": 6
+  },
+  "stage/seek": {
+    "before": "reuse",
+    "after": "parts",
+    "decision": "kept",
+    "cases": 3
+  },
+  "stage/glob-first": {
+    "before": "parts",
+    "after": "glob",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/glob-first-op": {
+    "before": "parts",
+    "after": "glob",
+    "decision": "discarded",
+    "cases": 3
+  },
+  "stage/glob-suffix": {
+    "before": "parts",
+    "after": "suffix",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/glob-suffix-op": {
+    "before": "parts",
+    "after": "suffix",
+    "decision": "discarded",
+    "cases": 3
+  },
+  "stage/glob-match": {
+    "before": "parts",
+    "after": "match",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/glob-match-op": {
+    "before": "parts",
+    "after": "match",
+    "decision": "discarded",
+    "cases": 3
+  },
+  "stage/glob-noinline": {
+    "before": "parts",
+    "after": "compact",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/glob-noinline-op": {
+    "before": "parts",
+    "after": "compact",
+    "decision": "discarded",
+    "cases": 3
+  },
+  "stage/names": {
+    "before": "parts",
+    "after": "names",
+    "decision": "kept",
+    "cases": 4
+  },
+  "stage/parser": {
+    "before": "parts",
+    "after": "names",
+    "decision": "kept",
+    "cases": 16
+  },
+  "stage/glob": {
+    "before": "names",
+    "after": "resume",
+    "decision": "kept",
+    "cases": 4
+  },
+  "stage/glob-op": {
+    "before": "names",
+    "after": "resume",
+    "decision": "kept",
+    "cases": 3
+  },
+  "stage/directories": {
+    "before": "resume",
+    "after": "dirs",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/store": {
+    "before": "dirs",
+    "after": "store",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/store-op": {
+    "before": "dirs",
+    "after": "store",
+    "decision": "discarded",
+    "cases": 8
+  },
+  "stage/framed": {
+    "before": "dirs",
+    "after": "framed",
+    "decision": "discarded",
+    "cases": 4
+  },
+  "stage/framed-op": {
+    "before": "dirs",
+    "after": "framed",
+    "decision": "discarded",
+    "cases": 8
+  },
+  "stage/decode": {
+    "before": "dirs",
+    "after": "decode",
+    "decision": "kept",
+    "cases": 4
+  },
+  "stage/decode-op": {
+    "before": "dirs",
+    "after": "decode",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/fill": {
+    "before": "decode",
+    "after": "fill",
+    "decision": "kept",
+    "cases": 4
+  },
+  "stage/fill-op": {
+    "before": "decode",
+    "after": "fill",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/cipher-control": {
+    "before": "fill",
+    "after": "fill",
+    "decision": "control",
+    "cases": 8
+  },
+  "stage/cipher-control-op": {
+    "before": "fill",
+    "after": "fill",
+    "decision": "control",
+    "cases": 3
+  },
+  "stage/aes": {
+    "before": "fill",
+    "after": "aes",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/aes-op": {
+    "before": "fill",
+    "after": "aes",
+    "decision": "kept",
+    "cases": 3
+  },
+  "stage/ctr": {
+    "before": "aes",
+    "after": "ctr",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/ctr-op": {
+    "before": "aes",
+    "after": "ctr",
+    "decision": "kept",
+    "cases": 3
+  },
+  "stage/sha1": {
+    "before": "ctr",
+    "after": "sha",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/sha1-op": {
+    "before": "ctr",
+    "after": "sha",
+    "decision": "kept",
+    "cases": 3
+  },
+  "stage/smaller-offsets": {
+    "before": "prepared",
+    "after": "offsets",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/smaller-writes": {
+    "before": "offsets",
+    "after": "cursor",
+    "decision": "kept",
+    "cases": 8
+  },
+  "review/combined-cli": {
+    "before": "base",
+    "after": "sha",
+    "decision": "discarded",
+    "cases": 25
+  },
+  "review/combined-operations": {
+    "before": "base",
+    "after": "sha",
+    "decision": "discarded",
+    "cases": 19
+  },
+  "stage/program": {
+    "before": "sha",
+    "after": "posted",
+    "decision": "kept",
+    "cases": 2
+  },
+  "stage/program-op": {
+    "before": "sha",
+    "after": "posted",
+    "decision": "kept",
+    "cases": 8
+  },
+  "review/posted": {
+    "before": "base",
+    "after": "posted",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/feed": {
+    "before": "posted",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 2
+  },
+  "stage/feed-op": {
+    "before": "posted",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 8
+  },
+  "review/feed-all": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 25
+  },
+  "review/feed-operations": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 19
+  },
+  "review/feed-list": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 12
+  },
+  "review/feed-parts": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 6
+  },
+  "review/feed-read": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 20
+  },
+  "review/feed-output": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 36
+  },
+  "review/feed-codec": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 6
+  },
+  "review/feed-idle": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 24
+  },
+  "review/feed-queue": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 15
+  },
+  "review/feed-index-op": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 16
+  },
+  "review/feed-crypto-op": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 3
+  },
+  "review/feed-filters-op": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 3
+  },
+  "review/feed-parts-op": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 3
+  },
+  "review/feed-codec-op": {
+    "before": "base",
+    "after": "feed",
+    "decision": "kept",
+    "cases": 8
+  },
+  "stage/exact": {
+    "before": "feed",
+    "after": "exact",
+    "decision": "kept",
+    "cases": 18
+  },
+  "stage/exact-op": {
+    "before": "feed",
+    "after": "exact",
+    "decision": "kept",
+    "cases": 18
+  },
+  "stage/buffers": {
+    "before": "exact",
+    "after": "buffers",
+    "decision": "kept",
+    "cases": 22
+  },
+  "stage/buffers-write": {
+    "before": "exact",
+    "after": "buffers",
+    "decision": "kept",
+    "cases": 38
+  },
+  "review/buffers-operations": {
+    "before": "base",
+    "after": "buffers",
+    "decision": "discarded",
+    "cases": 19
+  },
+  "review/buffers-cli": {
+    "before": "base",
+    "after": "buffers",
+    "decision": "discarded",
+    "cases": 25
+  },
+  "stage/records-op": {
+    "before": "buffers",
+    "after": "records",
+    "decision": "discarded",
+    "cases": 18
+  },
+  "stage/contiguous-op": {
+    "before": "buffers",
+    "after": "contiguous",
+    "decision": "discarded",
+    "cases": 18
+  },
+  "stage/contiguous": {
+    "before": "buffers",
+    "after": "contiguous",
+    "decision": "discarded",
+    "cases": 12
+  },
+  "stage/range-op": {
+    "before": "buffers",
+    "after": "range",
+    "decision": "kept",
+    "cases": 6
+  },
+  "stage/range": {
+    "before": "buffers",
+    "after": "range",
+    "decision": "kept",
+    "cases": 6
+  },
+  "review/repeat-transforms": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 2
+  },
+  "review/repeat-codec-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 8
+  },
+  "final/all": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 25
+  },
+  "final/operations": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 19
+  },
+  "final/list": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 18
+  },
+  "final/parts": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 6
+  },
+  "final/read": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 26
+  },
+  "final/output": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 36
+  },
+  "final/codec": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 6
+  },
+  "final/idle": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 24
+  },
+  "final/queue": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 15
+  },
+  "final/index-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 18
+  },
+  "final/crypto-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 3
+  },
+  "final/filters-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 3
+  },
+  "final/parts-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 3
+  },
+  "final/codec-op": {
+    "before": "base",
+    "after": "range",
+    "decision": "kept",
+    "cases": 8
+  }
+}

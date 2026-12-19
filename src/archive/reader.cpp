@@ -5,6 +5,7 @@
 #include "platform/encoding.h"
 #include "common/byte_order.h"
 #include <expected>
+#include <ranges>
 #include <span>
 #include <string_view>
 #include <utility>
@@ -73,11 +74,15 @@ static std::expected<void, const char*> readMetadata(std::span<const char>& byte
   if (bytes.size()<4) return std::unexpected("missing ptr");
   const auto count=takeLE<uint32_t>(bytes);
   if (count>bytes.size()/4) return std::unexpected("ptr list too long");
-  if (selected) {
-    entry.ptr.resize(count);
-    for (auto& id : entry.ptr) id=takeLE<uint32_t>(bytes);
+  if (selected && count) {
+    // Construct each ID once from the validated, possibly unaligned list.
+    const auto ids=std::views::iota(size_t(0), size_t(count))
+        | std::views::transform([data=bytes.data()](size_t i) {
+            return zpaq_detail::loadWord<uint32_t, std::endian::little>(data+i*4);
+          });
+    entry.ptr=vector<unsigned>(std::from_range, ids);
   }
-  else bytes=bytes.subspan(size_t(count)*4);
+  bytes=bytes.subspan(size_t(count)*4);
   return {};
 }
 
@@ -103,11 +108,13 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
       error("filename too long");
       return;
     }
-    string name(prefix.substr(0, len));
+    // The terminator is in this block, so selection can borrow the raw name.
+    // Versioned paths still need their prefix before applying the filters.
     bytes=bytes.subspan(len+1);
+    string name;
     if (options.all)
-      name=append_path(itos(state.versions.size()-1, options.all), std::move(name));
-    const bool selected=isSelected(options, name.c_str(), renamed);
+      name=append_path(itos(state.versions.size()-1, options.all), string(prefix.data(), len));
+    const bool selected=isSelected(options, options.all ? name.c_str() : prefix.data(), renamed);
     if (entry.date) {
       ++fileCount;
       if (auto result=readMetadata(bytes, entry, selected, options.noattributes); !result) {
@@ -116,6 +123,9 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
       }
     }
     if (!selected) continue;
+    // Construct at the final length. Growing an empty string can reserve
+    // extra capacity for every path retained by the map.
+    if (!options.all) name=string(prefix.data(), len);
     // A renamed prefix can change key order. Only use an insertion hint
     // while the selected records in this block follow the same direction.
     if (order!=Order::unordered && last!=state.entries.end()) {
@@ -135,7 +145,7 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
 // Read arc up to -date into fragments, entries, versions. Return place to
 // append. If errors is not NULL then set it to number of errors found.
 int64_t readArchive(const Options& options, ArchiveState& state,
-                    const char* arc, int* errors) {
+                    const char* arc, int* errors, InputKey* key) {
   if (errors) *errors=0;
   state.declaredDataSize=state.indexedDataSize=0;
   assert(state.versions.size()==1);
@@ -374,6 +384,7 @@ endblock:;
       }
     }
   }
+  if (key) *key=std::move(in).releaseKey();
   return block_offset;
 }
 

@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/filesystem.h"
+#include <array>
 #include <memory>
 #include <span>
 
@@ -14,20 +15,33 @@ string subpart(string filename, int part);
 class ArchiveBase {
 protected:
   FileHandle fp;
-  std::unique_ptr<libzpaq::AES_CTR> aes;  // empty for a plaintext archive
 public:
   bool isopen() const noexcept {return bool(fp);}
 };
 
+// The input password hash is owned by the immutable Options of one command.
+// Only the reader that parsed the index exports a schedule to that command.
+class InputKey {
+  friend class InputArchive;
+  const char* password=nullptr;
+  std::array<char, 32> salt{};
+  std::unique_ptr<libzpaq::AES_CTR> aes;
+};
+
 // An InputArchive supports encrypted reading
 class InputArchive: public ArchiveBase, public libzpaq::Reader {
-  vector<int64_t> sz;  // part sizes
+  InputKey key;
+  vector<int64_t> ends;  // exclusive cumulative ends of the archive parts
+  size_t current=0;      // zero-based index of the open part
   int64_t off;  // current offset
   string fn;  // filename, possibly multi-part with wildcards
 public:
 
   // Open filename. If password then decrypt input.
-  InputArchive(const char* filename, const char* password=nullptr);
+  InputArchive(const char* filename, const char* password=nullptr,
+               const InputKey* prepared=nullptr);
+
+  InputKey releaseKey() && { return std::move(key); }
 
   // Read and return 1 byte or -1 (EOF)
   int get() override {
@@ -44,7 +58,7 @@ public:
       nr=fread(obuf, 1, len, fp.get());
     }
     if (nr==0) return 0;
-    if (aes) aes->encrypt(obuf, nr, off);
+    if (key.aes) key.aes->encrypt(obuf, nr, off);
     off+=nr;
     return nr;
   }
@@ -60,6 +74,7 @@ public:
 
 // An Archive is a file supporting encryption
 class OutputArchive: public ArchiveBase, public libzpaq::Writer {
+  std::unique_ptr<libzpaq::AES_CTR> aes;  // empty for a plaintext archive
   int64_t off;    // preceding multi-part bytes
   unsigned ptr;   // write pointer in buf: 0 <= ptr <= BUFSIZE
   static constexpr unsigned BUFSIZE=1<<16;

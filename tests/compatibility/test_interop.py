@@ -26,6 +26,25 @@ class Interoperability(ArchiveCase):
                     self.assert_file(f"out{i}/{version:02}/{target}", f"{name}/{version}".encode(),
                                      STAMP + version, 0o640)
 
+    def test_summary_output(self):
+        for i in range(96):
+            self.put(f"tree/sub{i % 3}/{i:03}", bytes([i % 5]) * (8 + i % 4))
+        self.call("a", "arc", "tree/", "-m00", "-until", DATE, binary=REFERENCE)
+        self.put("tree/sub1/001", b"new version", STAMP + 1)
+        (self.root / "tree/sub0/003").unlink()
+        self.call("a", "arc", "tree/", "-m00", "-until", "2020-01-03")
+        self.put("tree/external", b"external")
+        # Compare all rows, totals and diagnostics, including display filters.
+        for opts in ((), ("tree/",), ("-all", "2"), ("-not", "tree/sub?/*5"), ("-not", "=^")):
+            for k in (-1, 0, 1, 10, 99, 100, 101, 1000):
+                with self.subTest(opts=opts, k=k):
+                    args = ("l", "arc", *opts, f"-s{k}")
+                    expected = self.call(*args, binary=REFERENCE)
+                    actual = self.call(*args)
+                    for channel in ("stdout", "stderr"):
+                        self.assertEqual(stable(getattr(actual, channel).decode()),
+                                         stable(getattr(expected, channel).decode()))
+
     def test_fragment_and_digest_boundaries(self):
         # SHA-1 padding, input buffer, minimum and maximum fragment sizes.
         rng = random.Random(715)

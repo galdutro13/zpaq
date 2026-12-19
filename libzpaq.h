@@ -1078,6 +1078,7 @@ public:
   int hbegin, hend;   // HCOMP/PCOMP in header[hbegin...hend-1]
 
 private:
+  friend class Decoder;
   // Machine state for executing HCOMP
   Array<U8> m;        // memory array M for HCOMP
   Array<U32> h;       // hash array H for HCOMP
@@ -1242,6 +1243,8 @@ public:
   }
   int buffered() {return wpos-rpos;}  // how far read ahead?
 private:
+  friend class Decompresser;
+  bool copyUnmodeled(ZPAQL& output, int n, bool program);
   U32 low, high;     // range
   U32 curr;          // last 4 bytes of archive or remaining bytes in subblock
   U32 rpos, wpos;    // read, write position in buf
@@ -1309,6 +1312,8 @@ public:
   int stat(int x) {return pr.stat(x);}
   Writer* out;  // destination
 private:
+  friend class Compressor;
+  int fillUnmodeled(const char* data, int size);
   U32 low, high; // range
   Predictor pr;  // to get p
   Array<char> buf; // unmodeled input

@@ -9,6 +9,7 @@
 #include "archive/packing.h"
 #include "archive/compress_jobs.h"
 #include "platform/time.h"
+#include <optional>
 
 namespace zpaq {
 
@@ -269,16 +270,17 @@ int add(Options& options) {
   OutputArchive out(arcname.c_str(), options.password, salt, offset);
   out.seek(header_pos, SEEK_SET);
 
-  // Start compress and write jobs
-  CompressJob job(options.threads, &out);
+  // Metadata-only updates still write a transaction and may truncate it.
+  // They need neither compression workers nor a fragment lookup table.
+  const bool hasFiles=!update.candidates.empty();
+  CompressJob job(hasFiles ? options.threads : 0, &out);
   printf(
       "Adding %1.6f MB in %d files -method %s -threads %d at %s.\n",
       update.total_size/1000000.0, int(update.candidates.size()), options.method.c_str(), options.threads,
       dateToString(options.date).c_str());
-  job.start();
 
   if (options.method[0]=='s') {
-    packStreams(options, update, job);
+    if (hasFiles) packStreams(options, update, job);
     job.join();
 
     // Done
@@ -303,14 +305,18 @@ int add(Options& options) {
   }
 
   // Build htinv for fast lookups of sha1 in fragments
-  FragmentIndex htinv(state.fragments, state.fragments.size()+(update.total_size>>(10+options.fragment))+update.candidates.size());
+  std::optional<FragmentIndex> htinv;
+  if (hasFiles)
+    htinv.emplace(state.fragments, state.fragments.size()+
+                  (update.total_size>>(10+options.fragment))+update.candidates.size());
   const unsigned htsize=state.fragments.size();  // fragments at start of update
 
   // reserve space for the header block
   writeJidacHeader(&out, options.date, -1, htsize);
   const int64_t header_end=out.tell();
 
-  packFragments(options, state, update, htinv, job);
+  if (htinv) packFragments(options, state, update, *htinv, job);
+  htinv.reset();
   job.join();
 
   // Open index

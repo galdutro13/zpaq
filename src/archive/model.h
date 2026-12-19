@@ -35,6 +35,8 @@ struct Block {
   unsigned extracted = 0;         // number of fragments decompressed OK
   State state = State::READY;
   Block(unsigned s, int64_t o): offset(o), start(s) {}
+
+  bool ready() const { return state==State::READY && size>0 && usize>=0; }
 };
 
 struct Version {

@@ -33,6 +33,7 @@ struct ExtractJob {
   bool selectBlock(size_t& next);
 };
 
-void decompressThread(ExtractJob& job);
+class InputKey;
+void decompressThread(ExtractJob& job, const InputKey& key);
 
 }  // namespace zpaq

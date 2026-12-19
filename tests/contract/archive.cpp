@@ -13,6 +13,7 @@
 #include <future>
 #include <iterator>
 #include <thread>
+#include <string_view>
 #include <type_traits>
 
 using namespace zpaq;
@@ -140,6 +141,29 @@ static void permits() {
   CHECK(!available.wait());
 }
 
+static void queueLengths() {
+  // Exercise zero work, a partially populated ring, and reuse after wrap.
+  for (int blocks : {0, 1, 2, 4, 5, 6, 13}) {
+    StringBuffer archive;
+    CompressJob job(3, &archive);
+    StringBuffer block;
+    for (int i=0; i<blocks; ++i) {
+      block.put(i);
+      job.write(block, "part", "00");
+    }
+    job.write(block, nullptr, "");
+    job.join();
+    CHECK(job.csize.size()==size_t(blocks));
+    if (blocks) {
+      StringBuffer output;
+      libzpaq::decompress(&archive, &output);
+      CHECK(output.size()==size_t(blocks));
+      for (int i=0; i<blocks; ++i) CHECK(output.get()==i);
+    }
+    else CHECK(!archive.size());
+  }
+}
+
 static void interruptedProducer() {
   StringBuffer archive;
   // An exception before the end marker must not strand the writer or a
@@ -147,7 +171,6 @@ static void interruptedProducer() {
   struct Interrupted {};
   try {
     CompressJob job(3, &archive);
-    job.start();
     StringBuffer block;
     block.write("data", 4);
     job.write(block, "name", "0");
@@ -233,6 +256,77 @@ static void bufferedOutput(const string& directory) {
   CHECK(actual == data && input.read(actual.data(), 1) == 0);
 }
 
+// Reopen using an index reader's schedule. A different password or even
+// the last byte of a different salt must cause a fresh derivation.
+static void readerKeys(const string& directory) {
+  PasswordHash first{}, second{}, salt{};
+  second[0]=1;
+  const string path=directory+"/encrypted";
+  const auto write=[&](const string& name, const PasswordHash& password) {
+    OutputArchive output(name.c_str(), password.data(), salt.data());
+    output.write("key-check", 9);
+    output.close();
+  };
+  write(path, first);
+  InputArchive initial(path.c_str(), first.data());
+  const InputKey key=std::move(initial).releaseKey();
+  const auto read=[&](const string& name, const PasswordHash& password) {
+    InputArchive input(name.c_str(), password.data(), &key);
+    char bytes[9];
+    CHECK(input.tell()==32);
+    CHECK(input.read(bytes, 9)==9);
+    CHECK(!memcmp(bytes, "key-check", 9));
+  };
+  read(path, first);
+  write(path+"2", second);
+  read(path+"2", second);
+  salt.back()=1;
+  write(path+"3", first);
+  read(path+"3", first);
+  read(path, first);
+}
+
+static void partBoundaries(const string& directory) {
+  const auto parts=directory+"/part-??.dat";
+  const auto write=[&](int i, const char* bytes) {
+    FileHandle f(subpart(parts, i).c_str(), WB);
+    CHECK(f && fwrite(bytes, 1, strlen(bytes), f.get())==strlen(bytes));
+  };
+  write(1, "");
+  write(2, "abc");
+  write(3, "");
+  write(4, "de");
+  write(5, "");
+  write(7, "ignored after a missing part");
+  InputArchive input(parts.c_str());
+  char data[8];
+  CHECK(input.tell()==0 && input.read(data, 8)==3 && !memcmp(data, "abc", 3));
+  CHECK(input.read(data, 8)==2 && !memcmp(data, "de", 2));
+  CHECK(input.tell()==5);
+  CHECK(input.read(data, 8)==0 && input.read(data, 8)==0);
+  input.seek(-1, SEEK_END);
+  CHECK(input.tell()==4 && input.read(data, 2)==1 && data[0]=='e');
+  input.seek(-2, SEEK_CUR);
+  CHECK(input.tell()==3 && input.read(data, 1)==1 && data[0]=='d');
+  input.seek(2, SEEK_SET);
+  CHECK(input.read(data, 2)==1 && data[0]=='c');
+  input.seek(1, SEEK_SET);
+  CHECK(input.read(data, 1)==1 && data[0]=='b');
+  input.seek(0, SEEK_END);
+  CHECK(input.read(data, 4)==0);
+  input.seek(0, SEEK_SET);
+  CHECK(input.tell()==0 && input.read(data, 1)==1 && data[0]=='a');
+  const auto missing=subpart(parts, 4);
+  CHECK(std::remove(missing.c_str())==0);
+  try {
+    input.seek(3, SEEK_SET);
+    CHECK(false);
+  }
+  catch (const std::runtime_error& e) {
+    CHECK(missing==e.what() && !input.isopen());
+  }
+}
+
 static void numbers() {
   for (auto convert : {zpaq::itos, libzpaq::itos}) {
     CHECK(convert(0, 0).empty());
@@ -249,6 +343,52 @@ static void numbers() {
     CHECK(libzpaq::nbits(power) == 1 && libzpaq::nbits(power - 1) == i);
   }
   CHECK(libzpaq::lg(0xffffffff) == 32 && libzpaq::nbits(0xffffffff) == 32);
+}
+
+// The bounded reference follows the original recursive prefix semantics.
+// Never feed long user-controlled patterns to this oracle.
+static bool recursiveMatch(std::string_view pattern, std::string_view name) {
+  if (pattern.empty()) return name.empty() || name.front()=='/';
+  const auto first=pattern.front();
+  if (first=='*')
+    return recursiveMatch(pattern.substr(1), name) ||
+           (!name.empty() && recursiveMatch(pattern, name.substr(1)));
+  if (name.empty()) return false;
+  if (first=='/' && name.front()=='/' && pattern.size()==1) return true;
+  const auto fold=[](char c) {
+#ifndef unix
+    if (c>='A' && c<='Z') return char(c-'A'+'a');
+#endif
+    return c;
+  };
+  return (first=='?' || fold(first)==fold(name.front())) &&
+         recursiveMatch(pattern.substr(1), name.substr(1));
+}
+
+static void wildcardMatrix() {
+  const auto words=[](std::string_view alphabet) {
+    vector<string> all{""};
+    for (size_t i=0; i<all.size() && all[i].size()<4; ++i)
+      for (char c : alphabet) all.push_back(all[i]+c);
+    return all;
+  };
+  Options options;
+  options.onlyfiles.emplace_back();
+  const auto names=words("aA/b");
+  for (const auto& pattern : words("aA/b?*")) {
+    options.onlyfiles.front()=pattern;
+    for (const auto& name : names)
+      CHECK(isSelected(options, name.c_str())==recursiveMatch(pattern, name));
+  }
+  options.onlyfiles.front()="**/caf??.txt";
+  CHECK(isSelected(options, "dir/sub/caf\xc3\xa9.txt"));
+  options.onlyfiles.front()="**/caf?.txt";
+  CHECK(!isSelected(options, "dir/sub/caf\xc3\xa9.txt"));
+  options.onlyfiles.front()=string(512, '*')+"b";
+  string longName(65535, 'a');
+  CHECK(!isSelected(options, longName.c_str()));
+  longName.back()='b';
+  CHECK(isSelected(options, longName.c_str()));
 }
 
 static void selection() {
@@ -392,6 +532,20 @@ static void indexRecords() {
   CHECK(state.entries.at("0001/keep").ptr == vector<unsigned>{42});
   CHECK(state.entries.at("0001/keep").attr == 0);
   CHECK(state.versions.back().lastdate == date);
+  // Unaligned lists of different widths, including a skipped list and
+  // a subsequent record at the exact end of the previous list.
+  for (unsigned count : {0u, 1u, 15u, 16u, 17u, 64u, 1024u}) {
+    vector<unsigned> ids;
+    for (unsigned i=0; i<count; ++i) ids.push_back(0xf1030507u+i*0x101u);
+    block.resize(0);
+    appendEntry(block, "first", entry, ids);
+    appendEntry(block, "skip", entry, ids);
+    appendEntry(block, "following", entry, {0x12345678});
+    read();
+    CHECK(state.entries.at("0001/first").ptr == ids);
+    CHECK(!state.entries.count("0001/skip"));
+    CHECK(state.entries.at("0001/following").ptr == vector<unsigned>{0x12345678});
+  }
   // Prefix remapping can put keys out of order. The last record wins even
   // when the previous insertion hint points elsewhere.
   block.resize(0);
@@ -457,14 +611,18 @@ int main(int argc, char** argv) {
   try {
     CHECK(argc == 2);
     ownership(argv[1]);
+    readerKeys(argv[1]);
+    partBoundaries(argv[1]);
     bufferedOutput(argv[1]);
     unalignedWords();
     journalWidths();
     defaults();
     spuriousWakeup();
     permits();
+    queueLengths();
     interruptedProducer();
     numbers();
+    wildcardMatrix();
     selection();
     fragments();
     indexRecords();

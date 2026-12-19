@@ -35,13 +35,20 @@ static void validateBlocks(const vector<Block>& blocks, size_t fragmentCount) {
   }
 }
 
-static int selectFiles(ExtractJob& job) {
+struct Selection {
+  int files=0;
+  int readers=0;         // indexed blocks, capped at the requested thread count
+  bool streaming=false;
+};
+
+static Selection selectFiles(ExtractJob& job) {
   const Options& options=job.options;
   ArchiveState& state=job.state;
   // Label files to extract with data=0.
   // Skip existing output files. If force then skip only if equal
   // and set date and attributes.
-  int total_files=0, skipped=0;
+  Selection selected;
+  int skipped=0;
   for (FileMap::iterator p=state.entries.begin(); p!=state.entries.end(); ++p) {
     p->second.data=-1;  // skip
     if (p->second.date && p->first!="") {
@@ -95,12 +102,16 @@ static int selectFiles(ExtractJob& job) {
           assert(lo>=0 && lo<state.blocks.size());
           assert(j>=state.blocks[lo].start);
           assert(lo+1==state.blocks.size() || j<state.blocks[lo+1].start);
-          unsigned c=j-state.blocks[lo].start+1;
-          if (state.blocks[lo].size<c) state.blocks[lo].size=c;
-          if (state.blocks[lo].files.size()==0 || state.blocks[lo].files.back()!=p)
-            state.blocks[lo].files.push_back(p);
+          Block& block=state.blocks[lo];
+          if (block.size==0) {
+            if (block.usize<0) selected.streaming=true;
+            else if (selected.readers<options.threads) ++selected.readers;
+          }
+          block.size=std::max(block.size, j-block.start+1);
+          if (block.files.empty() || block.files.back()!=p)
+            block.files.push_back(p);
         }
-        ++total_files;
+        ++selected.files;
         job.total_size+=p->second.size;
       }
     }  // end if selected
@@ -110,7 +121,7 @@ static int selectFiles(ExtractJob& job) {
   if (options.force && skipped>0)
     printf("%d =identical files skipped.\n", skipped);
 
-  return total_files;
+  return selected;
 }
 
 static void extractStreams(ExtractJob& job, InputArchive& in) {
@@ -209,34 +220,38 @@ int extract(const Options& options) {
   if (options.repack && options.all) return copyArchive(options);
 
   // Read archive
-  const int64_t sz=readArchive(options, state, options.archive.c_str());
+  InputKey key;
+  const int64_t sz=readArchive(options, state, options.archive.c_str(), nullptr, &key);
   if (sz<1) error("archive not found");
   validateBlocks(state.blocks, state.fragments.size());
   if (options.index) return createIndex(options, state, sz);
 
   ExtractJob job(options, state);
-  const int total_files=selectFiles(job);
+  const Selection selected=selectFiles(job);
   if (options.repack) return repackSelected(options, state, sz);
 
   // Decompress archive in parallel
   printf("Extracting %1.6f MB in %d files -threads %d\n",
-      job.total_size/1000000.0, total_files, options.threads);
+      job.total_size/1000000.0, selected.files, options.threads);
   // Streaming needs a sequential reader. Otherwise the caller can process
   // one share of the indexed work instead of opening an idle extra reader.
-  const bool streaming=std::any_of(state.blocks.begin(), state.blocks.end(),
-      [](const Block& b) { return b.usize<0 && b.size>0; });
-  const int background=streaming ? options.threads : options.threads-1;
+  const bool useCaller=!selected.streaming && selected.readers>0;
+  const int background=useCaller ? selected.readers-1 : selected.readers;
   ThreadGroup workers(background);
   for (int i=0; i<background; ++i)
-    workers.start([&job] { decompressThread(job); });
-  if (streaming) {
-    InputArchive in(options.archive.c_str(), options.password);
+    workers.start([&job, &key] { decompressThread(job, key); });
+  if (selected.streaming) {
+    InputArchive in(options.archive.c_str(), options.password, &key);
     extractStreams(job, in);
   }
-  else decompressThread(job);
-
-  // Wait for threads to finish
+  else if (useCaller) decompressThread(job, key);
   workers.join();
+
+  // A worker that ran out of memory may have returned the last block
+  // after its peers exited. Use any unstarted readers for bounded retries.
+  while (selected.readers && job.job<options.threads &&
+         std::ranges::any_of(state.blocks, &Block::ready))
+    decompressThread(job, key);
 
   // Create empty directories and set file dates and attributes
   if (!options.dotest) {

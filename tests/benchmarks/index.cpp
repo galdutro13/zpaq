@@ -46,10 +46,18 @@ int main(int argc, char** argv) {
     std::reverse(order.begin(), order.end());
   else if (layout == "shuffled")
     std::shuffle(order.begin(), order.end(), std::mt19937(715));
-  else if (layout != "sorted") return 2;
+  else if (layout != "sorted" && layout != "medium" &&
+           layout != "long" && layout != "filtered") return 2;
+  const bool filtered = layout == "filtered";
+  // The CLI listing fixtures have 26-byte paths, just beyond libc++'s
+  // small-string buffer. A growth policy may allocate more than needed.
+  string prefix = "dir/file";
+  if (layout == "medium") prefix = "data/listing-file-";
+  if (filtered || layout == "long") prefix = "dir/long-directory-name/subdirectory/document-";
+  if (filtered) options.onlyfiles.push_back(prefix + "000000??");
   StringBuffer contents;
   for (unsigned i : order)
-    appendEntry(contents, "dir/file" + itos(i, 8), entry, ids);
+    appendEntry(contents, prefix + itos(i, 8), entry, ids);
 
 #ifdef ZPAQ_COUNT_NEW
   // Hash the actual input separately from both the timer and the allocator.
@@ -87,11 +95,11 @@ int main(int argc, char** argv) {
     if (pass == 3) printf("%lld\n", static_cast<long long>(ns.count()));
 #endif
     const auto& version = state.versions.back();
-    if (files != count || state.entries.size() != count || version.lastdate != date
+    if (files != count || state.entries.size() != (filtered ? 100 : count) || version.lastdate != date
         || version.deletes || unsigned(version.updates) != count * (replace ? 2 : 1)) return 3;
     unsigned i = 0;
     for (const auto& item : state.entries) {
-      if (item.first != "dir/file" + itos(i++, 8) || item.second.ptr != ids
+      if (item.first != prefix + itos(i++, 8) || item.second.ptr != ids
           || item.second.date != date || item.second.attr != entry.attr
           || item.second.size != 0 || item.second.data != 0) return 4;
     }

@@ -10,8 +10,10 @@ namespace zpaq {
 void readIndex(const Options& options, ArchiveState& state, const StringBuffer& os,
                int64_t fdate, bool renamed, unsigned& fileCount);
 
+class InputKey;
+
 // Return the last complete append position, filling the supplied empty state.
 int64_t readArchive(const Options& options, ArchiveState& state,
-                    const char* arc, int* errors=0);
+                    const char* arc, int* errors=nullptr, InputKey* key=nullptr);
 
 }  // namespace zpaq

@@ -1,0 +1,4 @@
+case,metric,pairs,control_noise_pct,A_1,B_1,delta_pct_1,B_lower_1,B_higher_1,A_2,B_2,delta_pct_2,B_lower_2,B_higher_2,confirmed_cost
+seek-1,ms,21,4.288,0.944458,0.942875,-0.028,11,10,0.985042,0.982625,-0.219,11,10,inconclusive
+seek-10,ms,21,1.471,37.736584,6.856042,-81.814,21,0,41.814791,7.760875,-81.477,21,0,lower
+seek-100,ms,21,2.643,39.206875,6.8205,-82.298,21,0,45.00725,7.98725,-82.46,21,0,lower
