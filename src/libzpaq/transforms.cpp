@@ -9,6 +9,10 @@
 
 #ifdef ZPAQ_NATIVE_A64
 #include "aarch64/lz.hpp"
+#ifndef ZPAQ_A64_NO_SUFFIX
+#include "aarch64/ranks.hpp"
+#include "aarch64/prefix.hpp"
+#endif
 #endif
 
 namespace libzpaq {
@@ -63,6 +67,10 @@ class LZBuffer final: public libzpaq::Reader {
   unsigned idx;               // BWT index
   const unsigned* sa;         // suffix array for BWT or LZ77-SA
   unsigned* isa;              // inverse suffix array for LZ77-SA
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
+  a64::lz::RankMap ranks;
+  bool chains=false;
+#endif
   enum {BUFSIZE=1<<14};       // output buffer size
   unsigned char buf[BUFSIZE]; // output buffer
 
@@ -203,7 +211,20 @@ LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
       assert(ht.size()>=n);
       assert(ht.size()>0);
       sa=&ht[0];
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
+#ifndef ZPAQ_A64_NO_PREFIX
+      if (level<3 && bucket==127 && lookahead<=1 && minMatch>=4 &&
+          a64::lz::PrefixChains::prepare(in,n,&ht[0])) {
+        isa=&ht[n];
+        chains=true;
+        return;
+      }
+#endif
+      if (n>0 && divsufsort(in, (int*)sa, n)==0 && level<3 && lookahead<=1)
+        ranks.init(sa,n,&ht[n],1u<<checkbits);
+#else
       if (n>0) divsufsort((const unsigned char*)in, (int*)sa, n);
+#endif
     }
     if (level<3) {
       assert(ht.size()>=(n*(sap==0))+(1u<<17<<args[0]));
@@ -296,30 +317,54 @@ void LZBuffer::fillLz() {
 
     // Look up contexts in suffix array
     if constexpr (UseSuffixArray) {
-      if (sa[isa[i&mask]]!=i) // rebuild ISA
-        for (unsigned j=0; j<n; ++j)
-          if ((sa[j]&~mask)==(i&~mask))
-            isa[sa[j]&mask]=j;
-      for (unsigned h=0; h<=lookahead; ++h) {
-        unsigned q=isa[(h+i)&mask];  // location of h+i in SA
-        assert(q<n);
-        if (sa[q]!=h+i) continue;
-        for (int j=-1; j<=1; j+=2) {  // search backward and forward
-          for (unsigned k=1; k<=bucket; ++k) {
-            unsigned p;  // match to be tested
-            if (q+j*k<n && (p=sa[q+j*k]-h)<i) {
-              assert(p<n);
-              const unsigned l=matchAt(p,h);
-              unsigned l1;  // leading literals
-              for (l1=h; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
-              int score=int(l-l1)*8-std::bit_width(i-p)-4*(lit==0 && l1>0)-11;
-              for (unsigned a=0; a<h; ++a) score=score*5/8;
-              if (score>bscore) blen=l, bp=p, blit=l1, bscore=score;
-              if (l<blen || l<minMatch || l>255) break;
+      const auto consider=[&](unsigned p, unsigned h) {
+        assert(p<n);
+        const unsigned l=matchAt(p,h);
+        unsigned l1;  // leading literals
+        for (l1=h; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
+        int score=int(l-l1)*8-std::bit_width(i-p)-4*(lit==0 && l1>0)-11;
+        for (unsigned a=0; a<h; ++a) score=score*5/8;
+        if (score>bscore) blen=l, bp=p, blit=l1, bscore=score;
+        return l<blen || l<minMatch || l>255;
+      };
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
+      if (chains) {
+        using Chain=a64::lz::PrefixChains;
+        if (sa[i]&Chain::mark) {
+          for (unsigned h=0; h<=lookahead; ++h) {
+            if (n-i<h+2 || ((i+h)^i)>mask) continue;
+            Chain::Order order;
+            Chain::sort(in,n,sa,i,h,order);
+            for (int j=-1; j<=1; j+=2) {
+              const unsigned end=j<0 ? order.rank : order.size-1-order.rank;
+              for (unsigned k=1; k<=end; ++k)
+                if (consider(order.entries[order.rank+j*k]-h,h)) break;
             }
+            if (bscore<=0 || blen<minMatch) break;
           }
         }
-        if (bscore<=0 || blen<minMatch) break;
+      }
+      else if (ranks)
+        ranks.search(sa,n,i,mask,bucket,lookahead,minMatch,blen,bscore,consider);
+      else
+#endif
+      {
+        if (sa[isa[i&mask]]!=i) // rebuild ISA
+          for (unsigned j=0; j<n; ++j)
+            if ((sa[j]&~mask)==(i&~mask))
+              isa[sa[j]&mask]=j;
+        for (unsigned h=0; h<=lookahead; ++h) {
+          unsigned q=isa[(h+i)&mask];  // location of h+i in SA
+          assert(q<n);
+          if (sa[q]!=h+i) continue;
+          for (int j=-1; j<=1; j+=2) {  // search backward and forward
+            for (unsigned k=1; k<=bucket; ++k) {
+              unsigned p;  // match to be tested
+              if (q+j*k<n && (p=sa[q+j*k]-h)<i && consider(p,h)) break;
+            }
+          }
+          if (bscore<=0 || blen<minMatch) break;
+        }
       }
     }
 
@@ -467,6 +512,20 @@ void LZBuffer::fillLz() {
           step=(step+1)&(span-1);
           ++i;
           ++lit;
+        }
+      }
+    }
+#endif
+
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SUFFIX)
+    if constexpr (UseSuffixArray) {
+      // A match can end this call to fill(). Never start a run
+      // that would be lost when the local literal count expires.
+      if (chains && wpos*2<BUFSIZE) {
+        while (lit<maxLiteral && i<n && !(sa[i]&a64::lz::PrefixChains::mark)) {
+          // A skipped position has no candidate with a positive score.
+          ++lit;
+          ++i;
         }
       }
     }

@@ -301,3 +301,28 @@ capacity as the ordinary flush sequence. On refusal it leaves all cursors
 unchanged. On success it replays the final reader refill, including bytes
 of the following segment. Define `ZPAQ_A64_NO_FORWARD` to force the ordinary
 loop. Subclasses continue to receive their virtual calls in order.
+
+### Suffix index for LZ77
+
+`ZPAQ_A64_NO_SUFFIX` disables both native index strategies.
+`ZPAQ_A64_NO_PREFIX` disables only the sparse strategy. Neither strategy
+changes the method string, search distance or match scoring.
+
+* For lookahead of zero or one, a successful internal sort can use a
+  complete inverse index and a bitmap of positions reached so far. The
+  bitmap uses scratch space reserved for the original partial inverse.
+  Consume set bits from nearest to farthest in each direction and count
+  every skipped position toward the search limit. For a gap of at least
+  512 source bytes, walk the bounded neighborhood directly. Resume
+  updates when the next query is closer. The inverse shares
+  the same allocation if possible. Otherwise at most 16 MiB is allocated
+  per active block. On allocation failure, for an externally supplied
+  array, or beyond 4 MiB, use the original partial inverse.
+* A two-byte index can replace the full sort when the hard constraints
+  in `prefix.hpp` hold. Short samples avoid unnecessary indexing.
+  The full build checks group sizes. A match filter can trigger an extra
+  search on a collision. It never creates a match itself. Bound the cost
+  of resolving ties by declining runs of 64 consecutive filter hits.
+  A refusal after a tentative build restores the scratch area.
+  The explicit window check also preserves an unsearched lookahead
+  at each partial-inverse boundary.

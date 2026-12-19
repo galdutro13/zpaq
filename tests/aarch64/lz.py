@@ -36,6 +36,8 @@ def build(root, v, out):
     code = (src / "src/libzpaq/transforms.cpp").read_text()
     empty = "// An empty search still updates the index."
     code = code.replace(empty, "observeSearch(i,0,minMatch-1,0,lit,0);")
+    skip = "// A skipped position has no candidate with a positive score."
+    code = code.replace(skip, "observeSearch(i,0,minMatch-1,0,lit,0);")
     mark = "const unsigned off=i-bp;"
     check(code.count(mark) == 1, "search hook")
     (work / "trace-transforms.inc").write_text(
@@ -111,7 +113,36 @@ def more():
                 yield size, kind, method, 1337 + size
 
 
+def prefixes():
+    for size in (8191, 8192, 8193, 131071, 131072, 131073, 262144, 524287, 524288, 524289):
+        for kind in ("noise", "edges"):
+            for method in (
+                "x0,1,4,0,7,21,1",
+                "x0,2,12,0,7,21,1c0,0,511i2",
+                "x0,1,4,0,7,21,0",
+                "x0,1,4,0,6,21,1",
+                "x0,1,4,0,7,21,2",
+            ):
+                yield size, kind, method, size + 91285
+
+
 def generate(root, size, kind, seed):
+    if kind == "edges":
+        r = random.Random(seed)
+        result = bytearray(r.randbytes(size))
+        for offset in (1, 2, 3, 14, 15, 16, 17, 4094, 4095, 4096, 4097, 65535, 131071, 262145):
+            for length in (2, 3, 4, 5, 12, 21):
+                if offset + length >= size:
+                    continue
+                i = r.randrange(offset, size - length)
+                for j in range(length):
+                    result[i + j] = result[i + j - offset]
+        for boundary in range(131072, size, 131072):
+            base = boundary - 1
+            length = min(13, size - base)
+            result[base : base + length] = result[137 : 137 + length]
+        result[-9:] = result[5:14]
+        return result
     if kind == "zeros":
         return bytes(size)
     if kind == "noise":
@@ -152,6 +183,7 @@ def main():
     parser.add_argument("variants", nargs="+")
     parser.add_argument("--steps", action="store_true")
     parser.add_argument("--extended", action="store_true")
+    parser.add_argument("--prefixes", action="store_true")
     args = parser.parse_args()
     root = args.root.resolve()
     dest = args.dest.resolve()
@@ -159,6 +191,8 @@ def main():
     tests = list(original())
     if args.extended:
         tests.extend(more())
+    if args.prefixes:
+        tests.extend(prefixes())
     count = 0
     with (
         tempfile.TemporaryDirectory(dir=dest) as tmp,

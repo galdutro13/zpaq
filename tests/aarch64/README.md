@@ -268,3 +268,34 @@ and returns to the full search on the first possible match. The search
 observer records those empty steps too. Use `ZPAQ_A64_NO_LZ_RUN` to
 disable just the shortcut. The prefetcher requests the line for writing
 since every eligible position updates its bucket.
+
+### Suffix neighborhoods
+
+`suffix` checks the permutation and lexical order of complete suffix
+arrays. It compares the transform from an internal index, including the
+sparse search when admissible, with a caller-supplied array from
+divsufsort. The supplied array always uses the original partial inverse.
+`prefix` reconstructs neighborhoods on both sides of each query from
+that independent order. It checks positions rejected by the filter and
+restoration of all scratch words on refusal.
+
+Run the following against a build directory containing A and D. Keep
+the two output directories new. The second test injects a failed optional
+rank allocation into a private translation unit. No observer or fault
+injection appears in the timed binary.
+
+```sh
+build/jit-a64/local/j1-n1/a64-suffix --full
+python3 tests/aarch64/lz.py "$variants" "$evidence/lz-suffix" D --steps --extended --prefixes
+python3 tests/aarch64/suffix_faults.py "$variants" D "$evidence/suffix-faults"
+```
+
+The full suffix check includes both sides of the 4 MiB bound. For each
+of nine synthetic permutations, an independent scan checks both
+directions, early exits, word edges and transitions between dense and
+sparse positions. The
+`--prefixes` option adds 100 cases near block, window and scoring
+boundaries. It retains the original 171 cases and can be combined with
+the 288 cases from `--extended`. The fixed seed 132436 at size 131099
+exercises a match that fills the output buffer immediately before
+a run of literals. A new run must start in the next invocation.
