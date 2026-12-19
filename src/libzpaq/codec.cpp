@@ -78,10 +78,20 @@ static void runProgram(ZPAQL& z, int c) {
   if (c<0) z.flush();
 }
 
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
+static constexpr int pcompThreshold=1<<14;
+#endif
+
 // Consume only the buffered part of this frame. The scalar path handles
 // frame headers, refills, and the exact EOF protocol.
 bool Decoder::copyUnmodeled(ZPAQL& output, int n, bool program) {
   assert(!pr.isModeled());
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
+  // A frame already supplies a lower bound on work if completely consumed.
+  // The size is only a dispatch hint. It never authorizes a read or write.
+  if (program && output.rcode_size < -1 && curr>=pcompThreshold)
+    output.rcode_size=0;
+#endif
   while (n) {
     if (!curr || rpos==wpos) {
       const int c=decompress();
@@ -190,6 +200,11 @@ int PostProcessor::write(int c) {
         z.header[0]=hsize&255;  // header size with empty COMP
         z.header[1]=hsize>>8;
         z.initp();
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
+        // A tiny index segment can be the only PCOMP in a whole archive.
+        // Delay the cold publication cost until there is enough actual work.
+        z.rcode_size=-1-pcompThreshold;
+#endif
         state=5;
       }
       break;

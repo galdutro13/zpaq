@@ -92,6 +92,12 @@ def collect(work, trace, dest, levels):
                             "COMP_fallback": cs,
                             "flushes": flushes,
                             "H_deferred": int(deferred[0][0]) if deferred else 0,
+                            "P_deferred": int(deferred[0][1])
+                            if deferred and len(deferred[0]) > 1
+                            else 0,
+                            "vm_entries": h + p - hs - ps - sum(map(int, deferred[0])) + flushes
+                            if deferred
+                            else h + p - hs - ps + flushes,
                             "max_components": max([int(x[0]) for x in comp] + [0]),
                             "unique_code_bytes": code,
                             "hits": sum(int(x[1]) for x in events),

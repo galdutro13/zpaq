@@ -9,7 +9,8 @@ A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/lib
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
 A64_TESTS = reference bytes
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
-A64_TESTS += runtime hcomp
+A64_TESTS += runtime hcomp pcomp
+$(BUILD)/a64-reference: A64_TEST_FLAGS += -DEXPECT_PCOMP
 endif
 A64_CHECKS = $(addprefix $(BUILD)/a64-,$(A64_TESTS))
 A64_TEST_FLAGS = -pthread -fno-access-control
@@ -29,8 +30,8 @@ $(BUILD)/a64-abi.o: tests/aarch64/abi.S
 	@mkdir -p $(@D)
 	$(CXX) -c $< -o $@
 
-$(BUILD)/a64-runtime $(BUILD)/a64-hcomp: $(BUILD)/a64-abi.o
-$(BUILD)/a64-runtime $(BUILD)/a64-hcomp: A64_SUPPORT = $(BUILD)/a64-abi.o
+$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp: $(BUILD)/a64-abi.o
+$(BUILD)/a64-runtime $(BUILD)/a64-hcomp $(BUILD)/a64-pcomp: A64_SUPPORT = $(BUILD)/a64-abi.o
 
 $(BUILD)/a64-%: tests/aarch64/%.cpp tests/aarch64/observe.hpp tests/aarch64/targets.mk $(LIB)
 	$(CXX) $(INCLUDES) $(PLATFORM_FLAGS) $(CPPFLAGS) $(CXXFLAGS) $(CXXSTD) $(LDFLAGS) \

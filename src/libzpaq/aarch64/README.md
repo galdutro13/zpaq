@@ -39,3 +39,24 @@ two-pointer Mach-O record, so its declaration excludes AddressSanitizer
 global padding. The indirect call shim alone disables Clang's function
 metadata check because the generated code has no Clang type prefix.
 Machine instructions emitted at runtime are verified by differential tests.
+
+## HCOMP and PCOMP
+
+`VmFrame` passes the integer registers, the flag, the output span and the
+visible program counter to the generated leaf. M, H and R are separate
+arguments. The status returned to C++ is zero on HALT. On a full OUT it
+is the word offset of a continuation in the same image. The dispatcher
+commits the entire frame and advances PC past OUT before invoking the
+writer. A throwing writer escapes immediately. A successful flush resumes
+at that continuation with the output position reset. PCOMP processes the
+end marker before the final flush, even when there are no data bytes.
+
+The dispatcher uses `rcode_size` to distinguish positive image sizes, zero
+for an unbound image, -1 for a permanent fallback and smaller values for
+a finite interpreted prefix. Promotion starts at the next input symbol
+and keeps pending output, tables, registers and read cursors. It neither
+restarts a block nor changes how many bytes a partial read may consume.
+The frame length in an unmodeled stream is only a scheduling hint.
+Direct calls to an initialized VM are eligible immediately. The predictor
+and the postprocessor may defer compilation to avoid paying the first
+publication cost on tiny segments.

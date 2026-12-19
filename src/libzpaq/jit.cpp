@@ -1671,7 +1671,7 @@ void ZPAQL::run(U32 input) {
   if (rcode_size < -1) {
     if (++rcode_size==-1) rcode_size=0;
 #ifdef ZPAQ_A64_TRACE
-    ++a64::trace::counts.deferredH;
+    ++(header[6] ? a64::trace::counts.deferredH : a64::trace::counts.deferredP);
 #endif
     return run0(input);
   }
@@ -1679,14 +1679,14 @@ void ZPAQL::run(U32 input) {
 #ifdef ZPAQ_A64_TRACE
     const auto started=a64::trace::Clock::now();
 #endif
-    const bool post=header[6]==0;
     a64::Image image;
-    if (!post && hend>hbegin && hbegin>=0 && hend<=header.isize())
+    if (hend>hbegin && hbegin>=0 && hend<=header.isize())
       image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
                            std::countr_zero(m.size()),std::countr_zero(h.size()));
     rcode=image.start;
     rcode_size=image ? image.bytes : -1;
 #ifdef ZPAQ_A64_TRACE
+    const bool post=header[6]==0;
     std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
                  int(image.hit),a64::trace::elapsed(started),post?'P':'H',hend-hbegin,
                  rcode_size,int(image.hit),m.size(),h.size());
