@@ -242,3 +242,22 @@ without its allocation plan.
 ```sh
 python3 "$t/faults.py" "$w/bin" "$w/faults" B C D
 ```
+
+### LZ77
+
+`lz_kernel` checks the order of all eight hash choices, the detection of
+the first unequal byte at a protected page boundary, overlapping suffixes
+and the gamma table. `lz_bits` builds the private encoder in a test-only
+translation unit. It compares packed codes with an independent bit writer
+before and after flushing at every pending bit count and every supported
+offset width. Both programs run in `check-jit-a64`.
+
+The native controls `ZPAQ_A64_NO_LZ_WORDS`, `ZPAQ_A64_NO_LZ_SPEC`,
+`ZPAQ_A64_NO_LZ_PROBE`, `ZPAQ_A64_NO_LZ_PREFETCH`,
+`ZPAQ_A64_NO_LZ_BULK` and `ZPAQ_A64_NO_LZ_PACK` disable word matching,
+constant parameters, eight-entry selection, hash address prefetching,
+bulk literals and short match packing. Selection and prefetching use
+the specialized eight-entry search. Rebuild in separate directories and
+use the paired protocol for each comparison. The prefetch queue stores
+only addresses. It is restarted after long matches and never speculates
+on future table contents.

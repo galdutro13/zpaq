@@ -7,6 +7,10 @@
 #include <typeinfo>
 #endif
 
+#ifdef ZPAQ_NATIVE_A64
+#include "aarch64/lz.hpp"
+#endif
+
 namespace libzpaq {
 
 // E8E9 transform of buf[0..n-1] to improve compression of .exe and .dll.
@@ -65,7 +69,8 @@ class LZBuffer final: public libzpaq::Reader {
   void write_literal(unsigned i, unsigned& lit);
   void write_match(unsigned len, unsigned off);
   void fill();  // encode to buf
-  template<bool UseSuffixArray> void fillLz();
+  template<bool UseSuffixArray, unsigned Mode=0, unsigned Match=0,
+           unsigned Bucket=0, unsigned Ahead=0> void fillLz();
 
   // write k bits of x
   void putb(unsigned x, int k) {
@@ -223,16 +228,64 @@ void LZBuffer::fill() {
     return;
   }
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_SPEC)
+  if (!minMatch2) {
+    if (!isa && level==1 && !lookahead) {
+      if (bucket==7 && minMatch==5) return fillLz<false,1,5,7>();
+      if (bucket==7 && minMatch==6) return fillLz<false,1,6,7>();
+      if (bucket==3 && minMatch==4) return fillLz<false,1,4,3>();
+      if (bucket==1 && minMatch==4) return fillLz<false,1,4,1>();
+    }
+    if (isa && bucket==127 && lookahead==1) {
+      if (level==1 && minMatch==4) return fillLz<true,1,4,127,1>();
+      if (level==2 && minMatch==12) return fillLz<true,2,12,127,1>();
+    }
+  }
+#endif
   if (isa) fillLz<true>();
   else fillLz<false>();
 }
 
 // Only the search and index updates depend on the strategy. Both paths
 // use the same decision to emit a match or keep accumulating literals.
-template<bool UseSuffixArray>
+template<bool UseSuffixArray, unsigned Mode, unsigned Match, unsigned Bucket, unsigned Ahead>
 void LZBuffer::fillLz() {
+  // The generic instantiations always read their parameters from the header.
+  const int level=Mode ? int(Mode) : this->level;
+  const unsigned minMatch=Mode ? Match : this->minMatch;
+  const unsigned minMatch2=Mode ? 0u : this->minMatch2;
+  const unsigned lookahead=Mode ? Ahead : this->lookahead;
+  const unsigned bucket=Mode ? Bucket : this->bucket;
   unsigned lit=0;  // number of output literals pending
   const unsigned mask=(1<<checkbits)-1;
+  const auto matchAt=[&](unsigned p, unsigned length) {
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_WORDS)
+    return a64::lz::match(in,p,i,n,maxMatch,length);
+#else
+    while (i+length<n && length<maxMatch && in[p+length]==in[i+length]) ++length;
+    return length;
+#endif
+  };
+  const auto nextKey=[&](unsigned key, unsigned pos) {
+    return (((key*5)<<shift1)+(in[pos+minMatch]+1)*123456791u)&(htsize-1);
+  };
+
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH)
+  // All bytes enter the index regardless of the final match. Compute
+  // future addresses only. Each entry is still read and updated in order.
+  constexpr bool prefetch=Mode==1 && Bucket==7 && !UseSuffixArray;
+  constexpr unsigned span=16;
+  unsigned future[span], look=0, step=0;
+  const auto restart=[&] {
+    look=h1;
+    step=0;
+    for (unsigned j=0; j<span && n-i>j+minMatchBoth; ++j) {
+      future[j]=look=nextKey(look,i+j);
+      __builtin_prefetch(&ht[look],0,2);
+    }
+  };
+  if constexpr (prefetch) restart();
+#endif
   while (i<n && wpos*2<BUFSIZE) {
 
     // Search for longest match, or pick closest in case of tie
@@ -256,8 +309,8 @@ void LZBuffer::fillLz() {
             unsigned p;  // match to be tested
             if (q+j*k<n && (p=sa[q+j*k]-h)<i) {
               assert(p<n);
-              unsigned l, l1;  // length of match, leading literals
-              for (l=h; i+l<n && l<maxMatch && in[p+l]==in[i+l]; ++l);
+              const unsigned l=matchAt(p,h);
+              unsigned l1;  // leading literals
               for (l1=h; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
               int score=int(l-l1)*8-std::bit_width(i-p)-4*(lit==0 && l1>0)-11;
               for (unsigned a=0; a<h; ++a) score=score*5/8;
@@ -280,8 +333,7 @@ void LZBuffer::fillLz() {
           if (p && (p&mask)==(in[i+3]&mask)) {
             p>>=checkbits;
             if (p<i && i+blen<=n && in[p+blen-1]==in[i+blen-1]) {
-              unsigned l;  // match length from lookahead
-              for (l=lookahead; i+l<n && l<maxMatch && in[p+l]==in[i+l]; ++l);
+              const unsigned l=matchAt(p,lookahead);
               if (l>=minMatch2+lookahead) {
                 int l1;  // length back from lookahead
                 for (l1=lookahead; l1>0 && in[p+l1-1]==in[i+l1-1]; --l1);
@@ -296,18 +348,33 @@ void LZBuffer::fillLz() {
       }
 
       // Search the lower order context
-      if (!minMatch2 || blen<minMatch2) {
-        for (unsigned k=0; k<=bucket; ++k) {
-          unsigned p=ht[h1^k];
-          if (p && i+3<n && (p&mask)==(in[i+3]&mask)) {
-            p>>=checkbits;
-            if (p<i && i+blen<=n && in[p+blen-1]==in[i+blen-1]) {
-              unsigned l;
-              for (l=0; i+l<n && l<maxMatch && in[p+l]==in[i+l]; ++l);
-              int score=l*8-std::bit_width(i-p)-2*(lit>0)-11;
-              if (score>bscore) blen=l, bp=p, blit=0, bscore=score;
+      if ((!minMatch2 || blen<minMatch2) && n-i>=4) {
+        const auto consider=[&](unsigned p) {
+          p>>=checkbits;
+          if (p<i && i+blen<=n && in[p+blen-1]==in[i+blen-1]) {
+            const unsigned l=matchAt(p,0);
+            int score=l*8-std::bit_width(i-p)-2*(lit>0)-11;
+            if (score>bscore) blen=l, bp=p, blit=0, bscore=score;
+          }
+        };
+        const unsigned tag=in[i+3]&mask;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PROBE)
+        if constexpr (Mode==1 && Bucket==7 && !UseSuffixArray) {
+          if (htsize>=8) {
+            unsigned candidates=a64::lz::candidates(&ht[h1&~7u],h1,tag,mask);
+            while (candidates) {
+              const unsigned k=std::countr_zero(candidates);
+              candidates&=candidates-1;
+              if (const auto p=ht[h1^k]) consider(p);
+              if (blen>=128) break;
             }
           }
+        }
+        else
+#endif
+        for (unsigned k=0; k<=bucket; ++k) {
+          const unsigned p=ht[h1^k];
+          if (p && (p&mask)==tag) consider(p);
           if (blen>=128) break;
         }
       }
@@ -334,6 +401,25 @@ void LZBuffer::fillLz() {
     if constexpr (UseSuffixArray)
       i+=blen;
     else {
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH)
+      // During a long match there is no search. Insert every byte
+      // normally, then refill the lookahead window at the new cursor.
+      if constexpr (prefetch) {
+        if (blen>=64) {
+          const unsigned end=i+blen;
+          assert(end<=n && !lit);
+          const unsigned stop=std::min(end,n-std::min(n,unsigned(minMatchBoth)));
+          for (; i<stop; ++i) {
+            const unsigned ih=((i*1234547)>>19)&bucket;
+            ht[h1^ih]=(i<<checkbits)|(in[i+3]&mask);
+            h1=nextKey(h1,i);
+          }
+          i=end;
+          restart();
+          continue;
+        }
+      }
+#endif
       while (blen--) {
         if (i+minMatchBoth<n) {
           unsigned ih=((i*1234547)>>19)&bucket;
@@ -345,7 +431,18 @@ void LZBuffer::fillLz() {
                 +(in[i+minMatch2+lookahead]+1)*23456789u)&(htsize-1);
           }
           ht[h1^ih]=p;
-          h1=(((h1*5)<<shift1)+(in[i+minMatch]+1)*123456791u)&(htsize-1);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH)
+          if constexpr (prefetch) {
+            h1=future[step];
+            if (n-i>span+minMatchBoth) {
+              future[step]=look=nextKey(look,i+span);
+              __builtin_prefetch(&ht[look],0,2);
+            }
+            step=(step+1)&(span-1);
+          }
+          else
+#endif
+            h1=nextKey(h1,i);
         }
         ++i;
       }
@@ -380,6 +477,28 @@ void LZBuffer::write_literal(unsigned i, unsigned& lit) {
       putb((lit>>ll)&1, 1);
     }
     putb(0, 1);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_BULK)
+    // Eight literal bytes retain the pending bit count. The carry is
+    // exactly the high nbits bits of the input word.
+    if (lit>=8) {
+      assert(wpos+lit<=BUFSIZE);
+      if (!nbits) {
+        std::memcpy(buf+wpos,in+i-lit,lit);
+        wpos+=lit;
+        lit=0;
+        return;
+      }
+      do {
+        std::uint64_t value;
+        std::memcpy(&value,in+i-lit,8);
+        const auto output=(value<<nbits)|bits;
+        bits=unsigned(value>>(64-nbits));
+        std::memcpy(buf+wpos,&output,8);
+        wpos+=8;
+        lit-=8;
+      } while (lit>=8);
+    }
+#endif
     while (lit) putb(in[i-lit--], 8);
   }
   else {
@@ -388,7 +507,13 @@ void LZBuffer::write_literal(unsigned i, unsigned& lit) {
       unsigned lit1=lit;
       if (lit1>64) lit1=64;
       put(lit1-1);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_BULK)
+      assert(wpos+lit1<=BUFSIZE);
+      std::memcpy(buf+wpos,in+i-lit,lit1);
+      wpos+=lit1;
+#else
       for (unsigned j=i-lit; j<i-lit+lit1; ++j) put(in[j]);
+#endif
       lit-=lit1;
     }
   }
@@ -408,6 +533,23 @@ void LZBuffer::write_match(unsigned len, unsigned off) {
     off+=(1<<rb)-1;
     int lo=std::bit_width(off)-1-rb;
     assert(lo>=0 && lo<=23);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PACK)
+    if (len<a64::lz::lengths.size() && wpos+8<=BUFSIZE) {
+      const auto r=a64::lz::lengths[len];
+      const unsigned payload=off^(1u<<(lo+rb));
+      const unsigned low=((lo+8)>>3)|((lo&7)<<2);
+      // At most 18 length bits, 31 offset bits and 7 pending bits.
+      const auto code=r.code|low|(std::uint64_t(payload)<<r.width);
+      const auto word=(code<<nbits)|bits;
+      const auto width=r.width+lo+rb+nbits;
+      assert(width<=56);
+      std::memcpy(buf+wpos,&word,8);
+      wpos+=width/8;
+      nbits=width&7;
+      bits=unsigned(word>>(width&~7u));
+      return;
+    }
+#endif
     putb((lo+8)>>3, 2);// mm
     putb(lo&7, 3);     // mmm
     while (--ll>=2) {  // n
