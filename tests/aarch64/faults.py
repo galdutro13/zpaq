@@ -87,13 +87,20 @@ def compile_with_faults(root, name, out):
     check(all(x in objs for x in replacements.values()), "missing application objects")
     exe = out / "faults"
     subprocess.run(
-        ["clang++", "-o", exe, *objs, src / "libzpaq.a", "-pthread"], check=True, cwd=src
+        ["clang++", "-o", exe, *objs, src / "libzpaq.a", "-pthread"],
+        check=True,
+        cwd=src,
     )
 
     # Refuse only speculative reservations. The normal allocation calls in
     # StringBuffer remain intact and the checks compare both paths at EOF.
     if "ZPAQ_NATIVE_A64" in info["defines"]:
-        for unit, observer in [("codec", "stored"), ("compressor", "batch")]:
+        reserves = [("codec", "stored"), ("compressor", "batch")]
+        if (src / "src/libzpaq/aarch64/stored.hpp").exists() and not any(
+            x in info["defines"] for x in ("ZPAQ_A64_NO_BLOCK", "ZPAQ_A64_NO_FORWARD")
+        ):
+            reserves.append(("codec", "plain"))
+        for unit, observer in reserves:
             data = (src / f"src/libzpaq/{unit}.cpp").read_text()
             if "std::realloc(dst.p," not in data:
                 continue
@@ -128,7 +135,7 @@ def compile_with_faults(root, name, out):
                 cwd=src,
                 check=True,
             )
-            r = subprocess.run([program], capture_output=True, timeout=90)
+            r = subprocess.run([program], check=False, capture_output=True, timeout=90)
             check(
                 r.returncode == 0 and r.stderr and r.stderr.strip(b"!") == b"",
                 (unit, r.returncode, r.stderr[-512:]),
@@ -136,6 +143,7 @@ def compile_with_faults(root, name, out):
             print(
                 name,
                 unit,
+                observer,
                 len(r.stderr),
                 "refused speculative allocations",
                 r.stdout.decode().strip(),
@@ -172,7 +180,11 @@ def exercise(exe, gold, payload, work):
             env = dict(os.environ)
             env["ZPAQ_TEST_" + fault] = value
             r = subprocess.run(
-                [exe, *cmd, f"-t{threads}", "-s1"], env=env, capture_output=True, timeout=60
+                [exe, *cmd, f"-t{threads}", "-s1"],
+                env=env,
+                check=False,
+                capture_output=True,
+                timeout=60,
             )
             stdout, stderr = [stable(b.decode(errors="replace")) for b in (r.stdout, r.stderr)]
             check(
@@ -248,7 +260,12 @@ def main():
                 reference = actual
             for k, v in reference.items():
                 check(actual[k] == v, (name, k, actual[k], v))
-            print(name, len(actual), "faults, error messages, retries and files agree", flush=True)
+            print(
+                name,
+                len(actual),
+                "faults, error messages, retries and files agree",
+                flush=True,
+            )
 
 
 if __name__ == "__main__":

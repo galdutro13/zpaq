@@ -4,6 +4,9 @@
 #include <cstdlib>
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
 #include "aarch64/growth.hpp"
+#ifndef ZPAQ_A64_NO_BLOCK
+#include "aarch64/stored.hpp"
+#endif
 #endif
 #if defined(ZPAQ_JIT_A64) || defined(ZPAQ_NATIVE_A64)
 #include <typeinfo>
@@ -310,6 +313,24 @@ static constexpr int pcompThreshold=a64::postWarmup;
 #endif
 
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
+bool Decoder::reserveOutput(StringBuffer& dst, size_t needed, size_t chunk) {
+  if (needed>dst.al-dst.wpos) {
+    // Model destination growth in flush order. An unsuccessful attempt
+    // leaves both cursors and allocations intact for the ordinary path.
+    a64::Growth plan{dst.al,dst.init};
+    if (!chunk) return false;
+    for (size_t i=0; i<needed;) {
+      i+=std::min(chunk,needed-i);
+      if (!plan.through(dst.wpos+i)) return false;
+    }
+    void* memory=std::realloc(dst.p,plan.capacity);
+    if (!memory) return false;
+    dst.p=static_cast<U8*>(memory);
+    dst.al=plan.capacity;
+  }
+  return true;
+}
+
 // The decoder may already have prefetched part of this segment. Keep the
 // buffered span independent of the current input, which can have changed
 // since the refill. The first scan checks all lengths and the zero trailer.
@@ -352,21 +373,7 @@ bool Decoder::forwardStored(ZPAQL& output) {
   };
   const size_t used=visit.template operator()<false>();
   if (!used || needed>dst.limit-dst.wpos) return false;
-  if (needed>dst.al-dst.wpos) {
-    // Model the destination growth in flush order. An unsuccessful attempt
-    // leaves both cursors and allocations intact for the ordinary path.
-    const size_t chunk=output.outbuf.size();
-    a64::Growth plan{dst.al,dst.init};
-    if (!chunk) return false;
-    for (size_t i=0; i<needed;) {
-      i+=std::min(chunk,needed-i);
-      if (!plan.through(dst.wpos+i)) return false;
-    }
-    void* memory=std::realloc(dst.p,plan.capacity);
-    if (!memory) return false;
-    dst.p=static_cast<U8*>(memory);
-    dst.al=plan.capacity;
-  }
+  if (!reserveOutput(dst,needed,output.outbuf.size())) return false;
   const auto consumed=visit.template operator()<true>();
   assert(consumed==used);
   (void)consumed;
@@ -739,7 +746,35 @@ void Decompresser::readSegmentEnd(char* sha1string) {
 
 /////////////////////////// decompress() //////////////////////
 
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD) && !defined(ZPAQ_A64_NO_BLOCK)
+// Model the output flushes of a fresh ZPAQL. A failed preflight makes
+// no externally visible changes, including on an allocation failure.
+bool Decoder::forwardBlock(Reader* in, Writer* out) {
+  if (!in || !out || typeid(*in)!=typeid(StringBuffer) ||
+      typeid(*out)!=typeid(StringBuffer)) return false;
+  auto& src=*static_cast<StringBuffer*>(in);
+  auto& dst=*static_cast<StringBuffer*>(out);
+  if (&src==&dst || !src.p || src.rpos>src.wpos || src.wpos>src.al ||
+      dst.wpos>dst.al || dst.wpos>dst.limit) return false;
+  a64::StoredBlock block;
+  if (!block.parse(src.p+src.rpos,src.remaining()) ||
+      block.bytes>dst.limit-dst.wpos || !block.bytes) return false;
+  if (!reserveOutput(dst,block.bytes,ZPAQL::outputChunk)) return false;
+  block.copy(dst.p+dst.wpos);
+#ifdef ZPAQ_A64_TRACE
+  a64::trace::counts.readDirect+=src.remaining();
+  a64::trace::counts.writeDirect+=block.bytes;
+#endif
+  dst.wpos+=block.bytes;
+  src.rpos=src.wpos;
+  return true;
+}
+#endif
+
 void decompress(Reader* in, Writer* out) {
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD) && !defined(ZPAQ_A64_NO_BLOCK)
+  if (Decoder::forwardBlock(in,out)) return;
+#endif
   Decompresser d;
   d.setInput(in);
   d.setOutput(out);

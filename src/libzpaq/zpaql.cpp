@@ -96,7 +96,7 @@ ZPAQL::ZPAQL() {
   rcode=0;
   rcode_size=0;
   clear();
-  outbuf.resize(1<<14);
+  outbuf.resize(outputChunk);
   bufptr=0;
 }
 

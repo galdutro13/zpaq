@@ -337,3 +337,23 @@ to 16,777,216 words. It changes the entire table between initializations
 and checks a second component with a different limit in every case.
 Define `ZPAQ_A64_NO_SSE_INIT` to measure the original initialization
 without disabling the other native paths.
+
+### Single stored block
+
+For an exact pair of distinct StringBuffers, the public decompress
+function can transfer the data of a complete length-framed block directly.
+The format check requires the locator, signature, model-free header,
+one segment without a postprocessor, bounded lengths, both terminators
+and the exact end of the input. It handles either form of the optional
+checksum. The original convenience function also consumes that field
+without verifying it. The streaming API and CLI verification are separate.
+
+The parser checks the full block before requesting destination capacity.
+The reservation simulates the same output chunks as the streaming path.
+A failed check or allocation leaves both cursors untouched and uses the
+ordinary decoder. Define `ZPAQ_A64_NO_BLOCK` to disable only this path.
+
+The `plain` observer compares a derived buffer with an exact buffer,
+including open cursors, initial allocation, output limits, short headers,
+unusual frame splits, checksums, truncations and multiple blocks.
+`faults.py` also forces speculative allocation failure in the codec.

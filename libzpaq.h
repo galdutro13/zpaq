@@ -1048,6 +1048,7 @@ void random(char* buf, int n);
 typedef enum {NONE,CONS,CM,ICM,MATCH,AVG,MIX2,MIX,ISSE,SSE} CompType;
 extern const int compsize[256];
 class Decoder;  // forward
+class StringBuffer;
 
 // A ZPAQL machine COMP+HCOMP or PCOMP.
 class ZPAQL {
@@ -1085,6 +1086,7 @@ private:
   Array<U8> m;        // memory array M for HCOMP
   Array<U32> h;       // hash array H for HCOMP
   Array<U32> r;       // 256 element register array
+  static constexpr size_t outputChunk=1u<<14;
   Array<char> outbuf; // output buffer
   int bufptr;         // number of bytes in outbuf
   U32 a, b, c, d;     // machine registers
@@ -1262,6 +1264,9 @@ private:
   friend class Decompresser;
   bool copyUnmodeled(ZPAQL& output, int n, bool program);
   bool forwardStored(ZPAQL& output);
+  friend void decompress(Reader*, Writer*);
+  static bool forwardBlock(Reader*, Writer*);
+  static bool reserveOutput(StringBuffer&, size_t needed, size_t chunk);
   void runBatch(ZPAQL& output, U32 count);
   size_t estimateSymbols(int n, bool atHeader);
   size_t originalSizeHint();
@@ -1393,7 +1398,6 @@ private:
 
 //////////////////////// Compressor //////////////////////////
 
-class StringBuffer;
 class Compressor {
   bool copyFrames(StringBuffer& source, StringBuffer& dest, int n);
 public:
