@@ -40,6 +40,9 @@ static void exercise(int k, int count) {
   b.out = &t;
   a.init();
   b.init();
+  // Exercise the native path from byte zero. comp.cpp separately observes
+  // codec policy at the actual promotion boundary.
+  if (b.pr.pcode_size < -1) b.pr.pcode_size=0;
   x.rcode_size = -1;
   std::vector<U8> data(count);
   for (int z = 0; z < count; ++z) {
@@ -74,6 +77,7 @@ static void exercise(int k, int count) {
   e.in = &t;
   d.init();
   e.init();
+  if (e.pr.pcode_size < -1) e.pr.pcode_size=0;
   axd.rcode_size = -1;
   for (int i = 0; i < 4; ++i) d.curr = d.curr << 8 | d.get();
   for (int z = 0; z < count; ++z) {

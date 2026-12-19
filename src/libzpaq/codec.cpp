@@ -4,6 +4,16 @@
 
 namespace libzpaq {
 
+// The predictor alone is also a public entry point. Only the codec defers
+// binding for short streams when both HCOMP and COMP have little work.
+void Predictor::initForCodec() {
+  init();
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE)
+  if (pcode_size==0 && z.rcode_size < -1 && z.header[6]<=2)
+    pcode_size=-1-(1<<17);  // 16 KiB of complete input symbols.
+#endif
+}
+
 /////////////////////// Decoder ///////////////////////
 
 Decoder::Decoder(ZPAQL& z):
@@ -12,7 +22,7 @@ Decoder::Decoder(ZPAQL& z):
 }
 
 void Decoder::init() {
-  pr.init();
+  pr.initForCodec();
   if (pr.isModeled()) low=1, high=0xFFFFFFFF, curr=0;
   else low=high=curr=0;
 }
@@ -383,7 +393,7 @@ void decompress(Reader* in, Writer* out) {
 void Encoder::init() {
   low=1;
   high=0xFFFFFFFF;
-  pr.init();
+  pr.initForCodec();
   if (!pr.isModeled()) low=0, buf.resize(1<<16);
 }
 

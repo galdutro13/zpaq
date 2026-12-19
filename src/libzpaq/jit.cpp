@@ -4,6 +4,7 @@
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/runtime.inc"
 #include "aarch64/vm.hpp"
+#include "aarch64/comp.hpp"
 #ifdef ZPAQ_A64_TRACE
 #include "aarch64/trace.hpp"
 #endif
@@ -1617,7 +1618,41 @@ int Predictor::assemble_p() {
 // Return a prediction of the next bit in range 0..32767
 // Use JIT code starting at pcode[0] if available, or else create it.
 int Predictor::predict() {
-#ifdef NOJIT
+#ifdef ZPAQ_JIT_A64
+#ifdef ZPAQ_A64_TRACE
+  ++a64::trace::counts.bits;
+#endif
+  if (!pcode) [[unlikely]] {
+    if (pcode_size < -1) {
+      if (++pcode_size==-1) pcode_size=0;
+#ifdef ZPAQ_A64_TRACE
+      ++a64::trace::counts.deferredC;
+#endif
+      return predict0();
+    }
+    if (pcode_size==0) {
+#ifdef ZPAQ_A64_TRACE
+      const auto started=a64::trace::Clock::now();
+#endif
+      const auto image=a64::compileModel({&z.header[6],size_t(z.cend-6)});
+      pcode=image.start;
+      pcode_size=image ? image.update : -1;
+#ifdef ZPAQ_A64_TRACE
+      std::fprintf(stderr,"@@bind C %d %lld\n@@comp %u %d %d %d\n",int(image.hit),
+                   a64::trace::elapsed(started),unsigned(z.header[6]),
+                   image.bytes,image.update,int(image.hit));
+#endif
+    }
+    if (!pcode) {
+#ifdef ZPAQ_A64_TRACE
+      ++a64::trace::counts.fallback;
+      ++a64::trace::counts.cSlow;
+#endif
+      return predict0();
+    }
+  }
+  return a64::invoke<a64::Prediction>(pcode,comp,p,h,c8,hmap4,squasht+2048,stretcht,dt2k);
+#elif defined(NOJIT)
   return predict0();
 #else
   if (!pcode) {
@@ -1638,11 +1673,16 @@ int Predictor::predict() {
 // Update the model with bit y = 0..1
 // Use the JIT code starting at pcode[5].
 void Predictor::update(int y) {
-#ifdef NOJIT
+#if defined(NOJIT) && !defined(ZPAQ_JIT_A64)
   update0(y);
+#else
+#ifdef ZPAQ_JIT_A64
+  if (!pcode) return update0(y);
+  a64::invoke<a64::Training>(pcode+pcode_size,comp,p,h,y,hmap4,squasht+2048,st.ns,dt);
 #else
   assert(pcode && pcode[5]);
   ((void(*)(Predictor*, int))&pcode[5])(this, y);
+#endif
 
   // Save bit y in c8, hmap4 (not implemented in JIT)
   c8+=c8+y;

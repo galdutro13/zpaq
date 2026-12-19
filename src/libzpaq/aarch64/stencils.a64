@@ -133,16 +133,19 @@ ldr w10, [x11, w10, uxtw #2]
 lsr w10, w10, #17
 ldrsh w10, [x6, w10, uxtw #1]
 str w10, [x1, #@i]
-:train
+:trainStart
 ldr x10, [x0, #@cxt]
 ldr x11, [x0, #@cm]
+:trainLimit
 ldr x12, [x0, #@lim]
+:trainCount
 ubfx w10, w10, #0, #@bits
 ldr w13, [x11, w10, uxtw #2]
 and w14, w13, #1023
 ldr w15, [x7, w14, uxtw #2]
 sub w16, w8, w13, lsr #17
-cmp w14, w12
+:trainResult
+// The emitter supplies either cmp w14, w12 or cmp w14, #limit.
 mul w15, w15, w16
 cinc w13, w13, lo
 and w15, w15, #0xfffffc00

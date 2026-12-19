@@ -1,5 +1,8 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq/jit.h"
+#ifdef ZPAQ_JIT_A64
+#include "aarch64/model.hpp"
+#endif
 #include <array>
 #include <type_traits>
 
@@ -310,6 +313,13 @@ void Predictor::init() {
   // Clear old JIT code if any
   allocx(pcode, pcode_size, 0);
 
+#ifdef ZPAQ_JIT_A64
+  // Check native index widths before the interpreter allocates model tables.
+  // The library's original header checks and errors remain authoritative.
+  if (isModeled() && (z.cend<8 || z.cend>z.header.isize() ||
+      !a64::ModelPlan({&z.header[6],size_t(z.cend-6)})))
+    pcode_size=-1;
+#endif
   // Initialize context hash function
   z.inith();
 #if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE)

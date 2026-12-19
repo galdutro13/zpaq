@@ -1160,6 +1160,10 @@ public:
   }
 private:
 
+  friend class Encoder;
+  friend class Decoder;
+  void initForCodec();
+
   // Predictor state
   int c8;               // last 0...7 bits.
   int hmap4;            // c8 split into nibbles

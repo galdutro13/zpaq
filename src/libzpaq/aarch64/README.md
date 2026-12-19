@@ -79,3 +79,23 @@ opcodes, truncated operands and a missing fallthrough destination can
 decline translation. All are detected before publishing an entry point.
 Unreachable bytes do not require a valid decoding. The old linear translator
 remains callable by tests for comparisons on its original input domain.
+
+## COMP
+
+`ModelPlan` scans the component bytes, including their count and trailing
+zero, without allocating component tables. It checks each dependency,
+index width and counter parameter. The table footprint counts array payload
+only. CM, MATCH index and MIX context masks accept up to 32 bits. ICM and
+ISSE row addressing uses at most 26 size bits, SSE at most 27 and the MATCH
+ring at most 30. Unsupported native dimensions leave the existing library
+responsible for validation, allocation and interpretation. Header-only tests
+of large dimensions do not establish that an allocation can succeed.
+
+The emitted entries use x0 through x7 for arguments. Input and output
+addresses come from the active predictor. The image contains indexes and
+other header constants only. Prediction produces the next probability.
+Training updates the component tables. The host then advances c8 and hmap4
+and calls HCOMP at each byte boundary. Within an active COMP image
+`pcode_size` denotes the update entry's byte offset. The prediction entry
+is at zero. `ZPAQ_A64_TRAIN_IMM` selects the experimental immediate counter
+limit for CM and SSE. The default reads the component's limit.

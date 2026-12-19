@@ -95,7 +95,10 @@ def collect(work, trace, dest, levels):
                             "P_deferred": int(deferred[0][1])
                             if deferred and len(deferred[0]) > 1
                             else 0,
-                            "vm_entries": h + p - hs - ps - sum(map(int, deferred[0])) + flushes
+                            "COMP_deferred": int(deferred[0][2])
+                            if deferred and len(deferred[0]) > 2
+                            else 0,
+                            "vm_entries": h + p - hs - ps - sum(map(int, deferred[0][:2])) + flushes
                             if deferred
                             else h + p - hs - ps + flushes,
                             "max_components": max([int(x[0]) for x in comp] + [0]),

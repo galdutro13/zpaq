@@ -150,16 +150,24 @@
     emit(0xb900002au | field<0,255,10>(i));  // str w10, [x1, #@i]
   }
 
-  void train() {
+  void trainStart() {
     emit(0xf940000au | field<0,4095,10>((std::uint64_t(i)*14+1)));  // ldr x10, [x0, #@cxt]
     emit(0xf940000bu | field<0,4095,10>((std::uint64_t(i)*14+5)));  // ldr x11, [x0, #@cm]
+  }
+
+  void trainLimit() {
     emit(0xf940000cu | field<0,4095,10>((std::uint64_t(i)*14+0)));  // ldr x12, [x0, #@lim]
+  }
+
+  void trainCount() {
     emit(bits ? (0x5300014au | field<1,32,10>(bits)) : 0x2a1f03eau);  // ubfx w10, w10, #0, #@bits
     emit(0xb86a596du);  // ldr w13, [x11, w10, uxtw #2]
     emit(0x120025aeu);  // and w14, w13, #1023
     emit(0xb86e58efu);  // ldr w15, [x7, w14, uxtw #2]
     emit(0x4b4d4510u);  // sub w16, w8, w13, lsr #17
-    emit(0x6b0c01dfu);  // cmp w14, w12
+  }
+
+  void trainResult() {
     emit(0x1b107defu);  // mul w15, w15, w16
     emit(0x1a8d25adu);  // cinc w13, w13, lo
     emit(0x121655efu);  // and w15, w15, #0xfffffc00
