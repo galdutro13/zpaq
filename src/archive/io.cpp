@@ -2,6 +2,9 @@
 #include "archive/io.h"
 #include "common/decimal.h"
 #include <algorithm>
+#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+#include <sys/stat.h>
+#endif
 
 namespace zpaq {
 
@@ -63,16 +66,38 @@ InputArchive::InputArchive(const char* filename, const char* password,
   for (unsigned i=1; ; ++i) {
     const string parti=subpart(filename, i);
     if (i>1 && parti==part0) break;
-    FileHandle part(parti.c_str(), RB);
+    FileHandle temporary;
+#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+    // A name without part substitutions denotes a single file. Obtain
+    // the regular file length from the same descriptor that will read it.
+    // Other inputs keep the ordinary size probe and reopen protocol.
+    FileHandle& part=parti==part0 ? fp : temporary;
+#else
+    FileHandle& part=temporary;
+#endif
+    part.open(parti.c_str(), RB);
     if (!part) break;
+#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+    if (&part==&fp) {
+      // Decoder supplies its own 64 KiB buffer. Failure to change
+      // stdio buffering leaves the same fread() interface in place.
+      setvbuf(part.get(), nullptr, _IONBF, 0);
+      struct stat st{};
+      if (fstat(fileno(part.get()), &st)==0 && S_ISREG(st.st_mode) && st.st_size>=0) {
+        ends.push_back(st.st_size);
+        break;
+      }
+    }
+#endif
     fseeko(part.get(), 0, SEEK_END);
     const int64_t start=ends.empty() ? 0 : ends.back();
     ends.push_back(start+ftello(part.get()));
+    part.reset();
   }
 
   // Open first part
   const string part1=subpart(filename, 1);
-  fp.open(part1.c_str(), RB);
+  if (!fp) fp.open(part1.c_str(), RB);
   if (!isopen()) ioerr(part1.c_str());
   assert(fp);
 

@@ -7,7 +7,7 @@ A64_FLAGS = $(if $(filter 1,$(A64_JIT)),-DZPAQ_JIT_A64) \
             $(if $(filter 1,$(A64_NATIVE)),-DZPAQ_NATIVE_A64)
 A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/libzpaq.a \
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
-A64_TESTS = reference interpreter bytes batch digest stored scan lz_kernel lz_bits suffix prefix transform
+A64_TESTS = reference reads interpreter bytes batch digest stored scan lz_kernel lz_bits suffix prefix transform
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
 A64_TESTS += runtime hcomp pcomp flow comp mix ssa cache codec policy
 ifeq (,$(filter -DZPAQ_A64_NO_LAZY -DZPAQ_A64_NO_BATCH -DZPAQ_A64_DENY,$(CPPFLAGS)))
@@ -29,6 +29,9 @@ jit-a64: require-a64
 
 check-jit-a64: require-a64
 	$(A64_MAKE) check check-a64-observers
+
+$(BUILD)/a64-reads: $(ARCHIVE_DEPS)
+$(BUILD)/a64-reads: A64_SUPPORT = $(ARCHIVE_DEPS)
 
 $(BUILD)/a64-abi.o: tests/aarch64/abi.S
 	@mkdir -p $(@D)

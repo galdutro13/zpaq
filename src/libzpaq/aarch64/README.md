@@ -380,3 +380,15 @@ between B and D because C and D have the cheaper interpreter loop.
 `tests/aarch64/lazy.cpp` checks mutations of every signature byte, ring
 wrap, input guard pages, arbitrary VM states, ABI preservation, suspended
 and failing writes, checksums and misleading comments.
+
+### Reading single-part archives
+
+With `ZPAQ_NATIVE_A64`, the CLI reuses the handle opened to check the
+length of a single regular file. It obtains that length with `fstat`
+before any data read. The decoder provides a 64 KiB buffer, so the CLI
+requests unbuffered stdio on this handle. Every indexed worker still
+opens its own file. The password and salt checks, independent cursors,
+multi-part probe and the length observed at open are preserved. Set
+`ZPAQ_A64_NO_SINGLE_FILE` to isolate the earlier path. The additional
+`reads` test checks EOF, independent readers and a length change
+between opens.
