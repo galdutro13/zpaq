@@ -45,23 +45,18 @@ const char* SHA1::result() {
   return hbuf;
 }
 
-// Hash buf[0..n-1]
-void SHA1::write(const char* buf, int64_t n) {
-  const unsigned char* p=(const unsigned char*) buf;
-  for (; n>0 && (U32(len)&511)!=0; --n) put(*p++);
-  for (; n>=64; n-=64) {
-    for (int i=0; i<16; ++i, p+=4) w[i]=zpaq_detail::loadBE32(p);
-    len+=512;
-    process();
-  }
-  for (; n>0; --n) put(*p++);
-}
+static constexpr U32 sha1Constants[4]={0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6};
 
 #ifdef ZPAQ_APPLE_ARM_CRYPTO
+static bool sha1Accelerated() {
+  static const bool accelerated=zpaq_detail::armFeature("hw.optional.arm.FEAT_SHA1");
+  return accelerated;
+}
+
 // Process four rounds at a time. Input words are already in host order.
 // After each group E is the previous A rotated right by two bits.
 __attribute__((target("sha2,neon")))
-static void sha1Arm(U32* h, const U32* w, const U32* k) {
+static inline void sha1Arm(U32* h, const U32* w, const U32* k) {
   auto abcd=vld1q_u32(h);
   U32 e=h[4];
   uint32x4_t schedule[4]={vld1q_u32(w), vld1q_u32(w+4),
@@ -85,12 +80,51 @@ static void sha1Arm(U32* h, const U32* w, const U32* k) {
 }
 #endif
 
+#if defined(ZPAQ_APPLE_ARM_CRYPTO) && defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIGEST_BATCH)
+// Host feature check and intermediate state outside the complete-block loop.
+// Each trailing byte still passes through put(), including the final padding.
+__attribute__((target("sha2,neon")))
+static void sha1Blocks(U32* h, const unsigned char* p, size_t bytes) {
+  U32 state[5];
+  memcpy(state,h,sizeof(state));
+  do {
+    U32 words[16];
+    for (int i=0; i<4; ++i)
+      vst1q_u32(words+4*i, vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p+16*i))));
+    sha1Arm(state, words, sha1Constants);
+    p+=64;
+    bytes-=64;
+  } while (bytes);
+  memcpy(h,state,sizeof(state));
+}
+#endif
+
+// Hash buf[0..n-1]
+void SHA1::write(const char* buf, int64_t n) {
+  const unsigned char* p=(const unsigned char*) buf;
+  for (; n>0 && (U32(len)&511)!=0; --n) put(*p++);
+#if defined(ZPAQ_APPLE_ARM_CRYPTO) && defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIGEST_BATCH)
+  if (n>=128 && sha1Accelerated()) {
+    const size_t bytes=size_t(n)&~size_t(63);
+    sha1Blocks(h,p,bytes);
+    len+=U64(bytes)*8;
+    n-=bytes;
+    p+=bytes;
+  }
+#endif
+  for (; n>=64; n-=64) {
+    for (int i=0; i<16; ++i, p+=4) w[i]=zpaq_detail::loadBE32(p);
+    len+=512;
+    process();
+  }
+  for (; n>0; --n) put(*p++);
+}
+
 // Hash 1 block of 64 bytes
 void SHA1::process() {
-  static const U32 k[4]={0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6};
+  const auto& k=sha1Constants;
 #ifdef ZPAQ_APPLE_ARM_CRYPTO
-  static const bool accelerated=zpaq_detail::armFeature("hw.optional.arm.FEAT_SHA1");
-  if (accelerated) return sha1Arm(h, w, k);
+  if (sha1Accelerated()) return sha1Arm(h, w, k);
 #endif
   U32 a=h[0], b=h[1], c=h[2], d=h[3], e=h[4];
   #define f(a,b,c,d,e,i) \
