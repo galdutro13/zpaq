@@ -319,6 +319,21 @@
     emit(0x4ea29420u);  // mla v0.4s, v1.4s, v2.4s
   }
 
+  void mixAuxStart() {
+    emit(0x4f000403u);  // movi v3.4s, #0
+  }
+
+  void mixAuxQuad() {
+    emit(0x3dc00164u | field<0,63,10>(quadIndex(lane)));  // ldr q4, [x11, #@q]
+    emit(0x3dc00185u | field<0,63,10>(quadIndex(lane)));  // ldr q5, [x12, #@q]
+    emit(0x4f380484u);  // sshr v4.4s, v4.4s, #8
+    emit(0x4ea59483u);  // mla v3.4s, v4.4s, v5.4s
+  }
+
+  void mixAuxCombine() {
+    emit(0x4ea38400u);  // add v0.4s, v0.4s, v3.4s
+  }
+
   void mixVecReduce() {
     emit(0x4eb1b800u);  // addv s0, v0.4s
     emit(0x1e26000au);  // fmov w10, s0
@@ -383,6 +398,24 @@
     emit(0x1a8ea210u);  // csel w16, w16, w14, ge
     emit(0x6b0f021fu);  // cmp w16, w15
     emit(0x1a8fd210u);  // csel w16, w16, w15, le
+    emit(0xb9000170u | field<0,254,10>(lane));  // str w16, [x11, #@woff]
+  }
+
+  void mixClampCssc() {
+    emit(0x1280ffebu);  // mov w11, #-2048
+    emit(0x5280ffecu);  // mov w12, #2047
+    emit(0x1acb614au);  // smax w10, w10, w11
+    emit(0x1acc694au);  // smin w10, w10, w12
+    emit(0xb900002au | field<0,255,10>(i));  // str w10, [x1, #@i]
+  }
+
+  void mixUpdCssc() {
+    emit(0xb9400170u | field<0,254,10>(lane));  // ldr w16, [x11, #@woff]
+    emit(0xb9400191u | field<0,254,10>(lane));  // ldr w17, [x12, #@woff]
+    emit(0x1b113551u);  // madd w17, w10, w17, w13
+    emit(0x0b913610u);  // add w16, w16, w17, asr #13
+    emit(0x1ace6210u);  // smax w16, w16, w14
+    emit(0x1acf6a10u);  // smin w16, w16, w15
     emit(0xb9000170u | field<0,254,10>(lane));  // str w16, [x11, #@woff]
   }
 

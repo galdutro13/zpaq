@@ -9,7 +9,7 @@ A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/lib
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
 A64_TESTS = reference bytes
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
-A64_TESTS += runtime hcomp pcomp flow comp
+A64_TESTS += runtime hcomp pcomp flow comp mix
 $(BUILD)/a64-reference: A64_TEST_FLAGS += -DEXPECT_PCOMP
 $(BUILD)/a64-bytes: A64_TEST_FLAGS += -DEXPECT_COMP
 endif

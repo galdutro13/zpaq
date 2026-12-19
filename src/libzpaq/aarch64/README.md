@@ -99,3 +99,27 @@ and calls HCOMP at each byte boundary. Within an active COMP image
 `pcode_size` denotes the update entry's byte offset. The prediction entry
 is at zero. `ZPAQ_A64_TRAIN_IMM` selects the experimental immediate counter
 limit for CM and SSE. The default reads the component's limit.
+
+### MIX selection
+
+The scalar path is always available. NEON shifts signed 32-bit weights
+before the dot product, accumulates in four lanes, and rounds each signed
+training product before accumulation and clipping. A row may have any
+width from 1 to 254. With at least eight index bits and an unmasked byte
+prefix, successive bits within a byte select different rows. These models
+use NEON from width four. A fixed row has a tighter dependency between
+training and the next prediction. For other masks and smaller context
+tables the vector threshold is 16. Widths from 24 use two accumulators.
+
+For a two- or three-item remainder on full-prefix models, the training
+kernel preloads the last four items before writing any weight. Each shared
+lane is recomputed from its original value and written identically. No
+load or store reaches beyond the row. The other remainders use scalar
+operations. The CSSC scalar clamp remains an independent experiment.
+Even when requested, it requires a positive runtime capability check.
+
+For the isolated experiments, select one of `ZPAQ_A64_MIX_SCALAR`,
+`ZPAQ_A64_MIX_NEON` and `ZPAQ_A64_MIX_DUAL` to override automatic selection.
+`ZPAQ_A64_MIX_OVERLAP` requests the overlapping tail in fixed modes.
+`ZPAQ_A64_MIX_CSSC` requests the optional scalar instructions and
+`ZPAQ_A64_NO_CSSC` tests the runtime path for a system without them.

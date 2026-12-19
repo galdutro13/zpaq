@@ -5,6 +5,7 @@
 #include "runtime.hpp"
 #include "fragments.hpp"
 #include <system_error>
+#include <sys/sysctl.h>
 
 namespace libzpaq::a64 {
 static_assert(sizeof(Component) == 112 && alignof(Component) == 8 &&
@@ -19,7 +20,40 @@ static_assert(std::is_same_v<U32, Word> && std::is_same_v<U8, Byte> &&
 using Prediction = int (*)(Component*, int*, Word*, int, int, U16*, short*, int*);
 using Training = void (*)(Component*, int*, Word*, int, int, U16*, Byte*, int*);
 
+inline bool hasCssc() noexcept {
+#ifdef ZPAQ_A64_NO_CSSC
+  return false;
+#else
+  static const bool supported = [] {
+    int found = 0;
+    size_t length = sizeof(found);
+    return sysctlbyname("hw.optional.arm.FEAT_CSSC", &found, &length, nullptr, 0) == 0 &&
+           length == sizeof(found) && found != 0;
+  }();
+  return supported;
+#endif
+}
+enum class MixKernel { scalar, neon, dual, automatic };
 struct ModelOptions {
+#ifdef ZPAQ_A64_MIX_SCALAR
+  MixKernel mix = MixKernel::scalar;
+#elif defined(ZPAQ_A64_MIX_NEON)
+  MixKernel mix = MixKernel::neon;
+#elif defined(ZPAQ_A64_MIX_DUAL)
+  MixKernel mix = MixKernel::dual;
+#else
+  MixKernel mix = MixKernel::automatic;
+#endif
+#ifdef ZPAQ_A64_MIX_CSSC
+  bool cssc = true;
+#else
+  bool cssc = false;
+#endif
+#ifdef ZPAQ_A64_MIX_OVERLAP
+  bool vectorTail = true;
+#else
+  bool vectorTail = false;
+#endif
 #ifdef ZPAQ_A64_TRAIN_IMM
   bool immediate = true;
 #else
@@ -30,22 +64,63 @@ struct ModelOptions {
 class ModelCompiler final : private Fragments {
   ModelOptions options;
   void mix(bool update) {
+    // With a complete byte prefix, consecutive bits necessarily select
+    // distinct rows. Fixed-row MIX has a load-after-store dependency and a
+    // different break-even width. Keep very short and uncertain rows scalar.
+    const bool prefix = bits >= 8 && mask == 255;
+    const bool choose = options.mix == MixKernel::automatic;
+    auto mode = options.mix;
+    if (choose) {
+      if (mul < 4 || (!prefix && mul < 16))
+        mode = MixKernel::scalar;
+      else
+        mode = mul >= 24 ? MixKernel::dual : MixKernel::neon;
+    }
+    const bool vector = mul >= 4 && mode != MixKernel::scalar;
+    const bool dual = mul >= 8 && mode == MixKernel::dual;
+    const bool special = options.cssc && hasCssc();
+    const bool overlap = vector && (options.vectorTail || (choose && prefix)) && mul % 4 >= 2;
+    lane = 0;
     if (update) {
       mixUpdate();
-      mixUpdTail();
+      if (vector) {
+        mixUpdInit();
+        // Compute the overlapping tail from the pre-training weights. The
+        // common lanes receive the exact same result, never a second update.
+        if (overlap) tailLoad();
+        for (; lane + 4 <= mul; lane += 4) mixUpdQuad();
+        if (overlap) {
+          tailStore();
+          lane = mul;
+        }
+      }
+      if (lane < mul) mixUpdTail();
+      for (; lane < mul; ++lane)
+        if (special)
+          mixUpdCssc();
+        else
+          mixUpdScalar();
     } else {
       mixContext();
       mixPredict();
-      mixPredInit();
-    }
-    for (lane = 0; lane < mul; ++lane)
-      if (update)
-        mixUpdScalar();
-      else
-        mixPredScalar();
-    if (!update) {
+      if (vector) {
+        mixVecStart();
+        if (dual) mixAuxStart();
+        for (; lane + 4 <= mul; lane += 4)
+          if (dual && (lane & 4))
+            mixAuxQuad();
+          else
+            mixPredQuad();
+        if (dual) mixAuxCombine();
+        mixVecReduce();
+      } else
+        mixPredInit();
+      for (; lane < mul; ++lane) mixPredScalar();
       mixScale();
-      clamp2k();
+      if (special)
+        mixClampCssc();
+      else
+        clamp2k();
     }
   }
   void train(Word limit) {
