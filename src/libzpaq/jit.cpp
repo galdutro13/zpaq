@@ -3,6 +3,10 @@
 #include <new>
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/runtime.inc"
+#include "aarch64/vm.hpp"
+#ifdef ZPAQ_A64_TRACE
+#include "aarch64/trace.hpp"
+#endif
 #endif
 #ifndef NOJIT
 #ifdef unix
@@ -1659,6 +1663,61 @@ void Predictor::update(int y) {
 // Use JIT code at rcode if available, or else create it.
 void ZPAQL::run(U32 input) {
 #ifdef NOJIT
+#ifdef ZPAQ_JIT_A64
+#ifdef ZPAQ_A64_TRACE
+  ++(header[6] ? a64::trace::counts.h : a64::trace::counts.p);
+#endif
+  // 0 = unbound, -1 = rejected once, < -1 = interpreted warm-up count.
+  if (rcode_size < -1) {
+    if (++rcode_size==-1) rcode_size=0;
+#ifdef ZPAQ_A64_TRACE
+    ++a64::trace::counts.deferredH;
+#endif
+    return run0(input);
+  }
+  if (rcode_size==0) {
+#ifdef ZPAQ_A64_TRACE
+    const auto started=a64::trace::Clock::now();
+#endif
+    const bool post=header[6]==0;
+    a64::Image image;
+    if (!post && hend>hbegin && hbegin>=0 && hend<=header.isize())
+      image=a64::compileVm({&header[hbegin],size_t(hend-hbegin)},
+                           std::countr_zero(m.size()),std::countr_zero(h.size()));
+    rcode=image.start;
+    rcode_size=image ? image.bytes : -1;
+#ifdef ZPAQ_A64_TRACE
+    std::fprintf(stderr,"@@bind %c %d %lld\n@@vm %c %d %d %d %zu %zu\n",post?'P':'H',
+                 int(image.hit),a64::trace::elapsed(started),post?'P':'H',hend-hbegin,
+                 rcode_size,int(image.hit),m.size(),h.size());
+#endif
+  }
+  if (rcode) {
+    assert(bufptr>=0 && bufptr<outbuf.isize());
+    a64::VmFrame state{input,b,c,d,U32(f),U32(bufptr),reinterpret_cast<U8*>(&outbuf[0]),
+                       U32(outbuf.size()),0};
+    U32 resume=0;
+    do {
+      resume=a64::invoke<a64::VmFunction>(rcode+4*resume,&state,&m[0],&h[0],&r[0]);
+      a=state.a; b=state.b; c=state.c; d=state.d; f=int(state.f);
+      pc=hbegin+int(state.pc);
+      bufptr=int(state.pos);
+      if (resume) {
+        assert(resume<U32(rcode_size/4) && bufptr==outbuf.isize());
+#ifdef ZPAQ_A64_TRACE
+        ++a64::trace::counts.flushes;
+#endif
+        flush(); // C++ errors propagate with the VM already committed at OUT.
+        state.pos=0;
+      }
+    } while (resume);
+    return;
+  }
+#ifdef ZPAQ_A64_TRACE
+  ++a64::trace::counts.fallback;
+  ++(header[6] ? a64::trace::counts.hSlow : a64::trace::counts.pSlow);
+#endif
+#endif
   run0(input);
 #else
   if (!rcode) {

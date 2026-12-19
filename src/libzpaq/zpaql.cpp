@@ -161,6 +161,10 @@ void ZPAQL::init(int hbits, int mbits) {
   assert(outbuf.isize()>0);
   if (hbits>32) error("H too big");
   if (mbits>32) error("M too big");
+#ifdef ZPAQ_JIT_A64
+  // A caller can replace the header and reinitialize with different array sizes.
+  allocx(rcode, rcode_size, 0);
+#endif
   h.resize(1, hbits);
   m.resize(1, mbits);
   r.resize(256);

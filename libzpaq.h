@@ -1079,6 +1079,7 @@ public:
 
 private:
   friend class Decoder;
+  friend class Predictor;  // May defer HCOMP compilation without changing object layout.
   // Machine state for executing HCOMP
   Array<U8> m;        // memory array M for HCOMP
   Array<U32> h;       // hash array H for HCOMP

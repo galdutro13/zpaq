@@ -2,6 +2,9 @@
 #include "libzpaq/config.h"
 #include "libzpaq/transforms.h"
 #include <ctype.h>
+#ifdef ZPAQ_A64_TRACE
+#include <cstdio>
+#endif
 
 namespace libzpaq {
 
@@ -187,6 +190,9 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   // Compress
   std::string config;
   int args[9]={0};
+#ifdef ZPAQ_A64_TRACE
+  std::fprintf(stderr,"@@block %zu %s %u %s\n",size_t(n),method_,type,method.c_str());
+#endif
   config=makeConfig(method.c_str(), args);
   assert(n<=(0x100000u<<args[0])-4096);
   libzpaq::Compressor co;

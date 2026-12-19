@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Trace actual model selection outside timing, including level-zero controls."""
+
+import argparse
+import csv
+import os
+import tempfile
+from pathlib import Path
+
+from campaign import FROZEN, STAMP, case_size, check, make_data, observe, sha
+
+from build import ENV
+
+
+def write(path, rows):
+    with path.open("w", newline="") as f:
+        out = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        out.writeheader()
+        out.writerows(rows)
+
+
+def collect(work, trace, dest, levels):
+    ref = work / "A"
+    routes = []
+    bindings = []
+    for scope in ("cli", "lib"):
+        exe = "zpaq" if scope == "cli" else "bench"
+        for corpus in ("records", "source", "random"):
+            data, _ = make_data(corpus, case_size(scope, corpus, 0), ref)
+            payload = Path("payload")
+            payload.write_bytes(data)
+            payload.chmod(0o644)
+            os.utime(payload, (STAMP, STAMP))
+            for level in levels:
+                name = f"{scope}-{corpus}-{level}"
+                print(name, flush=True)
+                _, golden, _ = observe(ref / exe, scope, "c", level, 1, 1, data, None)
+                case = FROZEN["cases"][f"{scope}-{corpus}-{min(level, 5)}"]
+                check(
+                    sha(golden) == case["archive_sha256"] and sha(data) == case["input_sha256"],
+                    name,
+                )
+                Path("gold.zpaq").write_bytes(golden)
+                for op in ("c", "d"):
+                    tag = dict(scope=scope, corpus=corpus, level=level, op=op)
+                    _, _, err = observe(work / trace / exe, scope, op, level, 1, 1, data, golden)
+                    lines = [
+                        x[x.index("@@") :]
+                        for x in err.decode(errors="replace").splitlines()
+                        if "@@" in x
+                    ]
+                    (dest / "traces" / f"{name}-{op}.txt").write_text("\n".join(lines) + "\n")
+
+                    def get(kind, log=lines):
+                        return [x.split()[1:] for x in log if x.startswith("@@" + kind + " ")]
+
+                    if op == "c":
+                        block, method, typ, expanded = max(get("block"), key=lambda x: int(x[0]))
+                    (counters,) = get("counts")
+                    h, p, bits, batched, slow, fused = map(int, counters)
+                    deferred = get("deferred")
+                    (extra,) = get("extra")
+                    hs, ps, cs, flushes = map(int, extra)
+                    vm = get("vm")
+                    comp = get("comp")
+                    hcompiled = sum(x[0] == "H" and int(x[2]) > 0 for x in vm)
+                    pcompiled = sum(x[0] == "P" and int(x[2]) > 0 for x in vm)
+                    compiled = sum(int(x[1]) > 0 for x in comp)
+                    code = sum(int(x[2]) for x in vm if int(x[2]) > 0 and x[3] == "0")
+                    code += sum(int(x[1]) for x in comp if int(x[1]) > 0 and x[3] == "0")
+                    events = get("bind")
+                    for kind, hit, ns in events:
+                        bindings.append({**tag, "kind": kind, "hit": hit, "ns": ns})
+                    routes.append(
+                        {
+                            **tag,
+                            "main_bytes": int(block),
+                            "requested": method,
+                            "type_code": typ,
+                            "expanded": expanded,
+                            "H_calls": h,
+                            "P_calls": p,
+                            "bits": bits,
+                            "batch_bytes": batched,
+                            "fused_bits": fused,
+                            "fallback_calls": slow,
+                            "H_models": hcompiled,
+                            "P_models": pcompiled,
+                            "COMP_models": compiled,
+                            "H_fallback": hs,
+                            "P_fallback": ps,
+                            "COMP_fallback": cs,
+                            "flushes": flushes,
+                            "H_deferred": int(deferred[0][0]) if deferred else 0,
+                            "max_components": max([int(x[0]) for x in comp] + [0]),
+                            "unique_code_bytes": code,
+                            "hits": sum(int(x[1]) for x in events),
+                            "bind_ns": sum(int(x[2]) for x in events),
+                        }
+                    )
+                    check(
+                        h >= hs and p >= ps and bits >= cs and batched <= p and fused <= bits,
+                        "counts",
+                    )
+                    if level == 0:
+                        check(h == 0 and bits == 0, "modeled level-zero data")
+                write(dest / "routes.csv", routes)
+                if bindings:
+                    write(dest / "bindings.csv", bindings)
+                Path("gold.zpaq").unlink()
+    print("routes", len(routes), "bindings", len(bindings))
+    for field in ("H_calls", "P_calls", "bits", "H_fallback", "P_fallback", "COMP_fallback"):
+        print(field, sum(row[field] for row in routes))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("work", type=Path)
+    p.add_argument("variant")
+    p.add_argument("dest", type=Path)
+    p.add_argument("--levels", type=int, nargs="+", default=list(range(6)))
+    args = p.parse_args()
+    work = args.work.resolve()
+    dest = args.dest.resolve()
+    (dest / "traces").mkdir(parents=True)
+    os.environ.update(ENV)
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            collect(work, args.variant, dest, args.levels)
+        finally:
+            os.chdir(cwd)
+
+
+if __name__ == "__main__":
+    main()

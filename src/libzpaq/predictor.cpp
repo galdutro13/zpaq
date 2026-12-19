@@ -312,6 +312,11 @@ void Predictor::init() {
 
   // Initialize context hash function
   z.inith();
+#if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE)
+  // A tiny context program can save only a few ns per input. Avoid starting
+  // the system JIT for short blocks. This count applies only to predictors.
+  if (z.header[6] && z.hend-z.hbegin<=24) z.rcode_size=-1-(1<<17);
+#endif
 
   // Initialize model independent tables
   if (!initTables && isModeled()) {
