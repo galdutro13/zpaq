@@ -219,3 +219,16 @@ disable this native optimization independently.
 ```sh
 python3 "$t/workloads.py" "$w/bin" "$w/workloads.csv" B C D
 ```
+
+Allocation and worker error tests use temporary rebuilt objects and leave
+the measured binaries intact. Run on the clean builds from `build.py`.
+The script refuses opportunistic buffer allocations in the native paths.
+It also injects write and compression exceptions, disables the optional
+offset array and fails after checking one fragment. The CLI must reproduce
+the original retry count, normalized diagnostics, exit status, archive
+prefix and output. Set `ZPAQ_A64_NO_FRAME_RESERVE` to compare the encoder
+without its allocation plan.
+
+```sh
+python3 "$t/faults.py" "$w/bin" "$w/faults" B C D
+```

@@ -2,6 +2,9 @@
 #include "libzpaq.h"
 #include <algorithm>
 #include <cstdlib>
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
+#include "aarch64/growth.hpp"
+#endif
 #if defined(ZPAQ_JIT_A64) || defined(ZPAQ_NATIVE_A64)
 #include <typeinfo>
 #endif
@@ -345,22 +348,16 @@ bool Decoder::forwardStored(ZPAQL& output) {
     // Model the destination growth in flush order. An unsuccessful attempt
     // leaves both cursors and allocations intact for the ordinary path.
     const size_t chunk=output.outbuf.size();
-    size_t capacity=dst.al;
+    a64::Growth plan{dst.al,dst.init};
     if (!chunk) return false;
     for (size_t i=0; i<needed;) {
       i+=std::min(chunk,needed-i);
-      const size_t end=dst.wpos+i;
-      if (end>capacity) {
-        do {
-          if (capacity>(size_t(-1)-dst.init)/2) return false;
-          capacity=capacity*2+dst.init;
-        } while (end>=capacity);
-      }
+      if (!plan.through(dst.wpos+i)) return false;
     }
-    void* memory=std::realloc(dst.p,capacity);
+    void* memory=std::realloc(dst.p,plan.capacity);
     if (!memory) return false;
     dst.p=static_cast<U8*>(memory);
-    dst.al=capacity;
+    dst.al=plan.capacity;
   }
   const auto consumed=visit.template operator()<true>();
   assert(consumed==used);

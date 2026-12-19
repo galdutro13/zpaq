@@ -1,5 +1,6 @@
 // Differential tests for the two independent stream shortcuts.
 #include "observe.hpp"
+#include "libzpaq/aarch64/growth.hpp"
 #ifdef ZPAQ_JIT_A64
 #include "abi.hpp"
 #include "libzpaq/aarch64/vm.hpp"
@@ -29,7 +30,9 @@ template <class Buffer>
 struct Encoding {
   Buffer input, output;
   Compressor c;
-  Encoding(const std::string& data, bool reserved, int limit, bool verify = false) {
+  Encoding(const std::string& data, bool reserved, int limit, bool verify = false,
+           size_t initial = 0)
+      : output(initial) {
     input.write("PRE", 3);
     input.write(data.data(), int(data.size()));
     input.read(nullptr, 3);
@@ -83,6 +86,36 @@ static void encoding(const std::string& data) {
   require(failures > 0, "no encoder failure tested");
   std::printf("frame calls=%d failures=%d pending bytes, allocation, cursors and checksums OK\n",
               passes, failures);
+}
+
+static void growing(const std::string& data) {
+  for (auto initial : {129u, 307u, 4096u, 65539u}) {
+    for (unsigned pos : {64, 65535, 65536, 65537, 131072, 196609}) {
+      for (unsigned spare = 0; spare < 6; ++spare) {
+        Encoding<Proxy> a(data, false, -1, false, initial);
+        Encoding<StringBuffer> b(data, false, -1, false, initial);
+        // Differing init and allocation are possible after swap().
+        auto prime = [&](StringBuffer& dst) {
+          StringBuffer tmp;
+          tmp.reserve(pos + spare);
+          auto header = dst.size();
+          tmp.write(dst.c_str(), int(header));
+          tmp.write(data.data(), int(pos - header));
+          tmp.swap(dst);
+        };
+        prime(a.output);
+        prime(b.output);
+        compare(a.c.compress(-1), b.c.compress(-1), "complete frame compression");
+        checkEncoder(a, b);
+      }
+    }
+  }
+  a64::Growth plan{0, 128};
+  require(plan.through(0) && !plan.capacity, "empty plan");
+  require(plan.through(128) && plan.capacity == 384, "growth at boundary");
+  require(plan.through(384) && plan.capacity == 384, "exact fit");
+  require(!plan.through(size_t(-1)), "allocation overflow");
+  std::puts("144 frame growth and exact-fit cases checked");
 }
 
 static std::string archive(const std::string& data, bool post) {
@@ -282,6 +315,7 @@ int main() try {
   std::string data(4 * frame + 137, 0);
   for (auto& c : data) c = char(gen());
   encoding(data);
+  growing(data);
   decoding(data);
   coupled(data);
 #ifdef ZPAQ_JIT_A64

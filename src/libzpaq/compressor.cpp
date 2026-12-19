@@ -9,6 +9,10 @@
 #include <algorithm>
 #include <typeinfo>
 #endif
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FRAME_RESERVE)
+#include "aarch64/growth.hpp"
+#include <cstdlib>
+#endif
 #ifdef ZPAQ_A64_TRACE
 #include "aarch64/trace.hpp"
 #endif
@@ -184,6 +188,32 @@ bool Compressor::copyFrames(StringBuffer& src, StringBuffer& dst, int n) {
   assert(src.rpos<=src.wpos && src.wpos<=src.al);
   const size_t begin=src.rpos;
   const size_t count=n<0 ? src.remaining() : std::min(size_t(n),src.remaining());
+#ifndef ZPAQ_A64_NO_FRAME_RESERVE
+  // Reproduce StringBuffer growth for complete frames only. The final
+  // frame remains pending, even for an exact multiple of frame bytes.
+  if (count && count<=0x7fffffffu && dst.wpos<=dst.al && dst.wpos<=dst.limit) {
+    const size_t frames=(count+enc.low-1)/frame;
+    const size_t total=frames*(frame+4);
+    if (total<=dst.limit-dst.wpos && dst.wpos+total>dst.al) {
+      a64::Growth plan{dst.al,dst.init};
+      size_t pos=dst.wpos;
+      bool fits=true;
+      for (size_t f=0; fits && f<frames; ++f) {
+        for (int j=0; j<4 && fits; ++j) fits=plan.through(++pos);
+        pos+=frame;
+        fits=fits && plan.through(pos);
+      }
+      // Leave both cursors intact on failure. The ordinary writer
+      // handles the first allocation that actually fails.
+      if (fits) {
+        if (void* ptr=std::realloc(dst.p,plan.capacity)) {
+          dst.p=static_cast<U8*>(ptr);
+          dst.al=plan.capacity;
+        }
+      }
+    }
+  }
+#endif
   size_t i=0;
   while (i<count) {
     const size_t space=frame-enc.low;
