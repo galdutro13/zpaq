@@ -72,8 +72,7 @@ under `interrupted/` and tries the cell again for up to five minutes.
 Power changes and output mismatches end the campaign. The detector is
 sampled and cannot exclude all interference between probes.
 
-Each series begins with a
-discarded BA pair (pair 0, still logged), then alternates AB and BA over eight
+Each series begins with a discarded BA pair (pair 0, still logged), then alternates AB and BA over eight
 CLI or 21 library pairs. The CSV columns A and B denote left and right roles
 within each contrast. The binary column identifies the actual variant. Wall
 time is monotonic, RSS is the process high-water mark in bytes on Darwin,
@@ -91,6 +90,88 @@ runs for diagnosis. Repeat the entire affected comparison in a new directory.
 For exploratory work, use `--scope`, `--ops`, `--kinds`, `--levels` and
 `--nbytes`. Omit `--main` when summarizing subsets. Reduced repetition
 counts are for triage only. They cannot establish the performance target.
+
+### Routes, instrumentation and release audit
+
+Generate diagnostic copies in the same directory as the four release
+images. The separate names prevent timing a trace build. Each trace
+records expanded block methods and contains the verification data used
+to check aliases and count interpreted, compiled and specialized work.
+
+```sh
+python3 "$t/diagnostic.py" "$w/bin" A B C D
+for v in A B C D; do
+  python3 "$t/trace.py" "$w/bin" "Trace$v" "$w/routes/$v" --levels 0 1 2 3 4 5 6 7 8 9 || exit 1
+done
+python3 "$t/routes.py" "$w/routes"
+python3 "$t/wire.py" "$w/bin" "$w/wire-all" B C D --levels 0 1 2 3 4 5 6 7 8 9
+```
+
+On the Apple M5 used for the release experiment, recheck the five
+comparisons directly from their raw CSVs. The independent audit uses
+rational arithmetic, the paired order, the measured build hashes and
+the generated input manifest. The report also checks that binaries,
+measurement scripts and system settings agree across all comparisons
+and that the series do not overlap.
+
+```sh
+python3 "$t/audit_matrix.py" "$w/AD" "$w/AB" "$w/AC" "$w/CD" "$w/BD" \
+  --build "$w/bin" --out "$w/audit.json"
+python3 "$t/matrix_report.py" "$w/AD" "$w/AB" "$w/AC" "$w/CD" "$w/BD" \
+  --build "$w/bin" --out "$w/report"
+```
+
+For an offline review of a previously archived campaign, verify the
+archive checksum first. Use the exact source revision and the five
+folders containing the raw observations. Replace the --build option and
+its argument in matrix_report.py with --from-archive. Select a separate
+--out directory. This mode recomputes the tables and checks the Git
+revision identifiers, scripts, manifests and measurements. It cannot
+check the original executables. Use --build for a new release run.
+
+Run instrumented targets in a separate source tree with no performance
+measurements in progress. Use the same defines on every submake.
+
+```sh
+for target in coverage check-sanitize check-tsan; do
+  make -j4 CXX=clang++ CPPFLAGS="-DZPAQ_JIT_A64 -DZPAQ_NATIVE_A64" "$target" || exit 1
+done
+```
+
+Coverage includes the observer executables, applies the project thresholds
+to the arm64 source directory as well as to the entire library and checks
+host C++ code. Runtime-generated instructions require separate state and ABI
+comparisons. Additional history seeds 715 and 737 exercise models with
+nonconsecutive inputs, collisions and deliberately corrupted prefixes.
+
+### CLI extraction in 16 KiB slices
+
+The first request to an unmodeled lazy2 postprocessor may defer
+publication. Later slices of the same short frame must not by themselves
+trigger a cold compilation near the end of that frame. See the cases
+in `deferred.cpp`, including the cold start, warmed cache, output failures
+and per-call VM state. Make sure to keep the public read limit independent
+of the scheduling hint.
+
+With the release builds above and a separate TraceD, run the CLI regression
+from the repository root. The script builds no executables during timing.
+
+```sh
+python3 "$t/build.py" "$w/bin" D --revision cb36d6ba7295213abfba178634d6e833f3b71d59 --name V13
+python3 "$t/build.py" "$w/bin" D --revision d5c3d23c48b0e97000cd8727028d43c60eb2668f --name V14Stream
+python3 "$t/partial_regression.py" "$w/bin" "$w/partial" --trace TraceD
+```
+
+For levels 1 and 2, the script verifies each deterministic archive, the
+restored bytes, timestamp and mode on 128 KiB of records and 4 MiB of
+mixed input. It checks that TraceD is built from the candidate source
+tree and uses the same toolchain. All runs use seed 715 and one thread.
+It runs two independent comparisons with ARM-13 on the small input. It
+also measures the change since ARM-14.12 and checks that improvements over
+ARM-13 persist on mixed input. Each run has its own paired control. A
+confirmed regression fails the check. An inconclusive comparison remains
+open and cannot establish a gain. These are independent experiments
+outside the main matrices.
 
 ### SSA experiments
 

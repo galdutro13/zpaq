@@ -16,6 +16,12 @@ if mode != "coverage-smoke":
 if mode == "coverage":
     binaries.append("archive-contract")
 source_root = ROOT if mode == "coverage" else TARGET
+arm = mode == "coverage" and "--a64" in sys.argv[2:]
+if arm:
+    observers = sorted({p.name.rsplit("-", 1)[0] for p in build.glob("a64-*.profraw")})
+    if not {"a64-reference", "a64-bytes", "a64-assembler"}.issubset(observers):
+        sys.exit("missing arm64 instrumentation")
+    binaries.extend(observers)
 
 
 def llvm(tool, *args, **kwargs):
@@ -69,8 +75,14 @@ for record in lcov.read_text().splitlines():
             line = int(number)
             kind = "lines" if tag == "DA" else "branches"
             key = (filename, line, *branch)
-        rows = samples[area(filename, line)][kind]
-        rows[key] = rows.get(key, False) or count not in ("-", "0")
+        groups = [area(filename, line)]
+        if arm and filename.startswith("src/libzpaq/aarch64/"):
+            # Preserve the project's library floor and enforce it on this
+            # subset as well. Do not change the denominator of any area.
+            groups.append("aarch64")
+        for group in groups:
+            rows = samples[group][kind]
+            rows[key] = rows.get(key, False) or count not in ("-", "0")
 # Keep a single combined inventory of missed locations alongside per-binary HTML.
 uncovered = build / "uncovered.txt"
 with uncovered.open("w") as out:
@@ -87,6 +99,8 @@ failed = []
 groups = ["cli", "library", "divsufsort"]
 if mode == "coverage":
     groups.insert(2, "common")
+    if arm:
+        groups.append("aarch64")
 for group in groups:
     summary[group] = {}
     for kind, floor in (("lines", 80), ("branches", 65), ("functions", 0)):

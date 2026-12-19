@@ -62,8 +62,10 @@ static void prepare(Predictor& p, int n, int exponent, U32 k, bool cascade) {
     }
   }
 }
-template <bool decode> static void test(int n, int exponent, int runs, bool cascade = false) {
-  auto model = spec(n, exponent, cascade);
+template <bool decode>
+static void test(int n, int exponent, int runs, bool cascade = false,
+                 const std::string& custom = {}) {
+  auto model = custom.empty() ? spec(n, exponent, cascade) : custom;
   ZPAQL x, y, a, b;
   Compiler left(model.c_str(), nullptr, x, a, nullptr),
       right(model.c_str(), nullptr, y, b, nullptr);
@@ -87,8 +89,18 @@ template <bool decode> static void test(int n, int exponent, int runs, bool casc
   for (int i = 0; i < runs; ++i) {
     location = std::string(decode ? "read" : "write") + " n=" + std::to_string(n) +
                " exponent=" + std::to_string(exponent) + " k=" + std::to_string(i);
-    prepare(ref.pr, n, exponent, i, cascade);
-    prepare(target, n, exponent, i, cascade);
+    if (custom.empty()) {
+      prepare(ref.pr, n, exponent, i, cascade);
+      prepare(target, n, exponent, i, cascade);
+    } else {
+      // Keep private weight and history tables across samples. Reset the
+      // byte prefix after a deliberate decode error and change only H.
+      ref.pr.c8 = target.c8 = ref.pr.hmap4 = target.hmap4 = 1;
+      for (int j = 0; j < n; ++j) {
+        const U32 hash = i % 3 ? gen() : ~U32(i * j);
+        ref.pr.h[j] = target.h[j] = hash;
+      }
+    }
     std::array<U8, 34> io{};
     for (auto& c : io)
       c = U8(gen());
@@ -203,7 +215,89 @@ template <bool decode> static void test(int n, int exponent, int runs, bool casc
     ++checks;
   }
 }
-int main() try {
+// Probe interactions between components, including non-adjacent sources,
+// degenerate masks and the transition between cached and ordinary rows.
+static std::string mixture(int n, unsigned seed) {
+  std::mt19937 make(seed);
+  using std::to_string;
+  const auto u = [&](unsigned range) { return unsigned(make() % range); };
+  std::string text =
+      "comp " + to_string(u(7)) + " 4 0 0 " + to_string(n) + " 0 icm " + to_string(u(5));
+  const bool tail = (seed & 1) != 0;
+  for (int j = 1; j < n; ++j) {
+    const int src = int(u(j));
+    const int count = 1 + int(u(j - src));
+    const auto prev = to_string(u(2) ? j - 1 : src);
+    const auto dim = to_string(u(11));
+    const auto rate = to_string(u(256));
+    const auto mask = to_string(u(4) ? 255 : u(256));
+    text += " " + to_string(j) + " ";
+    if (tail && j >= n - 5) {
+      if (j < n - 3)
+        text += "mix " + dim + " 0 " + to_string(j) + " " + rate + " " + mask;
+      else if (j == n - 3)
+        text +=
+            "mix2 " + dim + " " + to_string(j - 1) + " " + to_string(src) + " " + rate + " 255";
+      else if (j == n - 2)
+        text += "sse " + dim + " " + to_string(j - 1) + " 5 64";
+      else
+        text += "mix2 0 " + to_string(j - 1) + " " + to_string(j - 2) + " " + rate + " " + mask;
+      continue;
+    }
+    switch (u(13)) {
+    case 0:
+      text += "const " + rate;
+      break;
+    case 1:
+      text += "cm " + dim + " " + rate;
+      break;
+    case 2:
+    case 3:
+      text += "icm " + dim;
+      break;
+    case 4:
+      text += "match " + dim + " " + to_string(u(7) + 4);
+      break;
+    case 5:
+      text += "avg " + prev + " " + to_string(src) + " " + rate;
+      break;
+    case 6:
+      text += "mix2 " + dim + " " + prev + " " + to_string(src) + " " + rate + " " + mask;
+      break;
+    case 7:
+      text += "mix " + dim + " " + to_string(src) + " " + to_string(count) + " " + rate + " " +
+              mask;
+      break;
+    case 8:
+      text += "sse " + dim + " " + prev + " " + rate + " " + to_string(64 + u(192));
+      break;
+    default:
+      text += "isse " + dim + " " + prev;
+      break;
+    }
+  }
+  return text + " hcomp halt end";
+}
+static void mixtures(unsigned seed) {
+  for (int n : {8, 9, 12, 13, 18, 23, 25, 26, 27, 28, 29, 30, 31, 32, 33, 37}) {
+    const auto spec = mixture(n, seed * 41u + n);
+    try {
+      test<false>(n, 0, 29, false, spec);
+      test<true>(n, 0, 29, false, spec);
+    } catch (...) {
+      std::fprintf(stderr, "seed=%u %s\n", seed, spec.c_str());
+      throw;
+    }
+  }
+  std::printf("seed=%u shapes=16 calls=%u updates=%u errors=%u mixed state OK\n", seed, checks,
+              updates, errors);
+}
+
+int main(int argc, char** argv) try {
+  if (argc == 2) {
+    mixtures(unsigned(std::stoul(argv[1])));
+    return 0;
+  }
   for (int n : {2, 4, 13, 25, 26, 27, 28, 29, 30, 33}) {
     test<false>(n, 0, 216);
     test<true>(n, 0, 216);

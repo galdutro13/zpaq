@@ -392,3 +392,52 @@ multi-part probe and the length observed at open are preserved. Set
 `ZPAQ_A64_NO_SINGLE_FILE` to isolate the earlier path. The additional
 `reads` test checks EOF, independent readers and a length change
 between opens.
+
+## Which engine handles each symbol
+
+`ZPAQ_JIT_A64` and `ZPAQ_NATIVE_A64` are independent options. A
+standard build keeps the original policy. A benchmark that changes
+both includes improvements in C++, even for a block with no model
+and no executable code. The following table separates the routes.
+
+| Route | Minimum selection | How to identify it |
+| --- | --- | --- |
+| Fused byte with ICM followed by ISSE | JIT, eligible shape, CSSC | The specialized entry owns the eight bits. Only the two recognized HCOMP programs can also update the VM in that entry. |
+| General fused byte | JIT, eligible model and bounded I/O | Row pointers can live across each nibble. A partial decoder failure records the exact prefix, range, cursor and prediction before training. |
+| Ahead-of-time context calculation within the encoder | JIT, eligible private input, verified HCOMP, bounded output | Only prefetch instructions use the following context. Normal prediction sees the current one. |
+| Stored segment through `decompress` | Native, complete block and two distinct exact StringBuffers | `StoredBlock::parse` validates the layout. `reserveOutput` plans the capacity before writing. The ordinary segment decoder handles refusals. |
+| Deferred literals before lazy2 publication | Both switches, adaptive PCOMP, exact lazy2 code | `P_literals` counts C++ symbols. An opening long run may defer compilation without charging those transfers. |
+| Deferred lazy2 offsets | Both switches, adaptive PCOMP, exact lazy2 code and no visible output flush | `P_offsets` counts each complete or pending input symbol handled by C++. |
+| Modeled postprocessing | Both switches, adaptive PCOMP with a bound image | `P_native_steps` counts verified single-symbol C++ steps. A flush, callback or EOF returns to the original VM path. |
+
+An unmodeled frame can span several CLI reads. Count up to four requests
+when estimating the first slice of a cold lazy2 frame. The
+`@@partial` trace records each adjustment. A leading literal prefix can
+also reduce warm-up costs on a complete stream, marked by `@@openlit`.
+Neither hint changes the read limit or the conditions for an output callback.
+
+History and probability hints have no effect on the choice of a row,
+the replacement policy, the arithmetic interval or table updates. They
+use addresses within the validated table dimensions. The emitter
+checks the CPU feature before using the extra integer clamp
+instructions. All three probes in the history lookup respect
+the interpreter's ties.
+
+The two modeled postprocessors are identified by their entire byte
+strings in `modeled.hpp`. The inverse transform only accumulates input
+bytes here. Its final traversal remains a VM operation. The LZ case
+handles commands, offsets and pending output inside the ring. Wide
+copies are confined to nonoverlapping regions. A match may otherwise
+read bytes written earlier in the same match.
+
+The internal LZ suffix index also supports early termination on a
+provable tie. With lookahead one the largest positive score at length
+L is 5L − 8. A mismatch at zero-based offset (best + 8) / 5 therefore
+precludes a strict improvement along the same monotone scan. The code
+checks bounds before probing. A dense scan of more than 512 KiB may
+prefetch the suffix and bitmap for the position 16 bytes ahead.
+Activation and tie breaking still occur in source order.
+
+See [the test guide](../../../tests/aarch64/README.md) for the
+individual switches, forced paths and observer programs. Keep all
+trace switches out of the timed executables.

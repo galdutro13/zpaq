@@ -55,6 +55,23 @@ def matches_power(probe, source):
     return source in POWER_SOURCES and probe == f"Now drawing from '{POWER_SOURCES[source]}'"
 
 
+def other_campaign(rows, own_pid):
+    # The benchmark executable can be absent between timed observations.
+    # Check for the driver as well. Only return a boolean, never command lines.
+    for row in rows.splitlines():
+        pieces = row.split(None, 3)
+        if len(pieces) < 3 or not pieces[0].isdigit() or int(pieces[0]) == own_pid:
+            continue
+        if not Path(pieces[1]).name.lower().startswith("python"):
+            continue
+        script = pieces[2]
+        if script in ("-u", "-B", "-I") and len(pieces) > 3:
+            script = pieces[3].split(None, 1)[0]
+        if Path(script).name == "campaign.py":
+            return True
+    return False
+
+
 def audit():
     names = {"zpaq", "operations-bench", "index-bench", "clang", "clang++", "cc1", "bench"}
     observed = []
@@ -62,6 +79,11 @@ def audit():
         name = Path(line.strip(" ()")).name
         if name in names:
             observed.append(name)
+    programs = subprocess.check_output(
+        ["ps", "-Aww", "-o", "pid=,command="], text=True, errors="replace"
+    )
+    if other_campaign(programs, os.getpid()):
+        observed.append("campaign.py")
     return dict(time=utc(), power=power(), load=list(os.getloadavg()), other=observed)
 
 
@@ -182,6 +204,11 @@ def check_builds(infos, args):
     a = infos["A"]
     check(a["variant"] == "A" and a["revision"] == BASE and not a["defines"], "wrong baseline")
     for info in infos.values():
+        check(
+            all(d.split("=", 1)[0] != "ZPAQ_A64_TRACE" for d in info["defines"])
+            and "diagnostic" not in info,
+            "diagnostic binary",
+        )
         for field in ("macos", "compiler", "cpu", "flags", "env", "reference", "driver"):
             check(info[field] == a[field], ("unmatched build", field))
         check(info["env"] == ENV, "wrong environment")

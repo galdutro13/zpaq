@@ -39,6 +39,13 @@ compiler targets. Use make clean before changing compiler or flags.
 The tested configuration is macOS arm64 with Apple Clang and -DNOJIT.
 Windows, Linux and the x86 JIT have no runtime validation in this cycle.
 
+The optional Apple arm64 backend has an independent build target.
+On a native Mac use make CXX=clang++ jit-a64 to build the application
+and library in build/jit-a64/local/j1-n1/. The regular build and install
+targets keep their original settings. See tests/aarch64/README.md for
+the A64_JIT and A64_NATIVE switches, verification and paired measurements.
+See src/libzpaq/aarch64/README.md for code publication and fallback.
+
 Recompile applications that include libzpaq.h with -std=c++23 or later,
 supply libzpaq::error and link against libzpaq.a. The Reader and Writer
 interfaces are unchanged. StringBuffer::view() exposes the written bytes

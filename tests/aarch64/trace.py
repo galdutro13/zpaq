@@ -3,6 +3,7 @@
 
 import argparse
 import csv
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -21,8 +22,20 @@ def write(path, rows):
 
 def collect(work, trace, dest, levels):
     ref = work / "A"
+    info = json.loads((work / (trace + ".json")).read_text())
+    check("ZPAQ_A64_TRACE" in info["defines"], "use a diagnostic build")
+    for name, expected in info["hashes"].items():
+        check(
+            sha((work / trace / name).read_bytes()) == expected,
+            ("diagnostic binary mismatch", trace, name),
+        )
+    (dest / "build.json").write_text(json.dumps(info, indent=2) + "\n")
+    has_jit = "ZPAQ_JIT_A64" in info["defines"]
+    native = "ZPAQ_NATIVE_A64" in info["defines"]
     routes = []
     bindings = []
+    aliases = []
+    blocks = {}
     for scope in ("cli", "lib"):
         exe = "zpaq" if scope == "cli" else "bench"
         for corpus in ("records", "source", "random"):
@@ -42,8 +55,10 @@ def collect(work, trace, dest, levels):
                 )
                 Path("gold.zpaq").write_bytes(golden)
                 for op in ("c", "d"):
-                    tag = dict(scope=scope, corpus=corpus, level=level, op=op)
-                    _, _, err = observe(work / trace / exe, scope, op, level, 1, 1, data, golden)
+                    tag = {"scope": scope, "corpus": corpus, "level": level, "op": op}
+                    _, _, err = observe(
+                        work / trace / exe, scope, op, level, 1, 1, data, golden
+                    )
                     lines = [
                         x[x.index("@@") :]
                         for x in err.decode(errors="replace").splitlines()
@@ -55,7 +70,12 @@ def collect(work, trace, dest, levels):
                         return [x.split()[1:] for x in log if x.startswith("@@" + kind + " ")]
 
                     if op == "c":
-                        block, method, typ, expanded = max(get("block"), key=lambda x: int(x[0]))
+                        requested = get("block")
+                        block, method, typ, expanded = max(requested, key=lambda x: int(x[0]))
+                        if level >= 5:
+                            blocks[scope, corpus, level] = [
+                                (int(size), typ, model) for size, _, typ, model in requested
+                            ]
                     (counters,) = get("counts")
                     h, p, bits, batched, slow, fused = map(int, counters)
                     deferred = get("deferred")
@@ -68,6 +88,7 @@ def collect(work, trace, dest, levels):
                     hs, ps, cs, flushes = map(int, extra)
                     implicit = sum(int(row[0]) for row in get("one"))
                     literals = sum(int(row[0]) for row in get("literals"))
+                    offsets = sum(int(row[0]) for row in get("offsets"))
                     coupled = sum(int(row[0]) for row in get("coupled"))
                     vm = get("vm")
                     comp = get("comp")
@@ -82,6 +103,16 @@ def collect(work, trace, dest, levels):
                     routes.append(
                         {
                             **tag,
+                            "jit_enabled": int(has_jit),
+                            "native_enabled": int(native),
+                            "H_plain": 0 if has_jit else h,
+                            "P_plain": 0 if has_jit else p,
+                            "COMP_plain": 0 if has_jit else bits,
+                            "lazy2_images": len(get("lazy2")),
+                            "inverse_images": len(get("ibwt")),
+                            "implicit_contexts": sum(int(row[0]) for row in get("one")),
+                            "advanced_symbols": sum(int(row[1]) for row in get("ahead")),
+                            "special_models": len(get("special")),
                             "main_bytes": int(block),
                             "requested": method,
                             "type_code": typ,
@@ -91,6 +122,7 @@ def collect(work, trace, dest, levels):
                             "P_calls": p,
                             "P_native_steps": coupled,
                             "P_literals": literals,
+                            "P_offsets": offsets,
                             "bits": bits,
                             "batch_bytes": batched,
                             "fused_bits": fused,
@@ -112,32 +144,72 @@ def collect(work, trace, dest, levels):
                             "P_entries": pe,
                             "direct_read_bytes": direct_in,
                             "direct_write_bytes": direct_out,
+                            "streamed_bytes": sum(int(row[0]) for row in get("stream")),
                             "staged_input_bytes": in_buf,
                             "staged_output_bytes": out_buf,
-                            "vm_entries": h - hs - implicit - int(deferred[0][0]) + pe
+                            "vm_entries": 0
+                            if not has_jit
+                            else h - hs - implicit - int(deferred[0][0]) + pe
                             if bulk and deferred
                             else h
                             + p
                             - hs
                             - ps
+                            - coupled
+                            - literals
+                            - offsets
                             + flushes
                             - (sum(map(int, deferred[0][:2])) if deferred else 0),
-                            "max_components": max([int(x[0]) for x in comp] + [0]),
+                            "max_components": max(
+                                [int(x[0]) for x in comp + get("interpreted")] + [0]
+                            ),
                             "unique_code_bytes": code,
                             "hits": sum(int(x[1]) for x in events),
                             "bind_ns": sum(int(x[2]) for x in events),
                         }
                     )
                     check(
-                        h >= hs+implicit and literals <= p and p >= ps + coupled and bits >= cs and batched <= p and fused <= bits,
+                        h >= hs + implicit
+                        and literals <= p
+                        and p >= ps + coupled + literals + offsets
+                        and bits >= cs
+                        and batched <= p
+                        and fused <= bits,
                         "counts",
                     )
+                    if not has_jit:
+                        check(
+                            not (slow or fused or batched or vm or comp or events),
+                            "unexpected JIT",
+                        )
                     if level == 0:
                         check(h == 0 and bits == 0, "modeled level-zero data")
                 write(dest / "routes.csv", routes)
                 if bindings:
                     write(dest / "bindings.csv", bindings)
                 Path("gold.zpaq").unlink()
+    if 5 in levels:
+        for (scope, corpus, level), items in blocks.items():
+            if level == 5:
+                continue
+            check(items == blocks[scope, corpus, 5], ("alias blocks", scope, corpus, level))
+            aliases.append(
+                {
+                    "scope": scope,
+                    "corpus": corpus,
+                    "level": level,
+                    "archive_sha256": FROZEN["cases"][f"{scope}-{corpus}-5"]["archive_sha256"],
+                    "blocks": len(items),
+                    "same_order_and_methods": 1,
+                }
+            )
+        if aliases:
+            write(dest / "aliases.csv", aliases)
+            print(
+                "aliases",
+                len(aliases),
+                "block order, sizes, types, expanded models and bytes OK",
+            )
     print("routes", len(routes), "bindings", len(bindings))
     for field in ("H_calls", "P_calls", "bits", "H_fallback", "P_fallback", "COMP_fallback"):
         print(field, sum(row[field] for row in routes))

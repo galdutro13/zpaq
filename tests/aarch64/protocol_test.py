@@ -22,6 +22,20 @@ from build import BASE, ENV
 
 
 class Protocol(unittest.TestCase):
+    def test_competing_driver(self):
+        from campaign import other_campaign
+
+        own = "132 /Library/Python tests/aarch64/campaign.py --scope cli"
+        parent = "131 python3 record.py run 15 timer python3 tests/aarch64/campaign.py"
+        self.assertFalse(other_campaign(own + "\n" + parent, 132))
+        for cmd in (
+            "python3 campaign.py",
+            "/usr/bin/python3.13 /dir/campaign.py --scope lib",
+            "/opt/Python -u tests/aarch64/campaign.py",
+        ):
+            self.assertTrue(other_campaign(own + "\n165 " + cmd, 132))
+        self.assertFalse(other_campaign("165 python3 mycampaign.py", 132))
+
     def test_seed(self):
         for kind in ("records", "random", "periodic", "mixed"):
             first = make_data(kind, 65535, None)
@@ -67,6 +81,11 @@ class Protocol(unittest.TestCase):
             check_builds(dict(A=a, B=b), args)
         b["hashes"]["bench"] = "4"
         check_builds(dict(A=a, B=b), args)
+        for flag in ("ZPAQ_A64_TRACE", "ZPAQ_A64_TRACE=1"):
+            with self.assertRaisesRegex(RuntimeError, "diagnostic binary"):
+                check_builds(dict(A=a, B=dict(b, defines=[flag])), args)
+        with self.assertRaisesRegex(RuntimeError, "diagnostic binary"):
+            check_builds(dict(A=a, B=dict(b, diagnostic={})), args)
         b["flags"] = ["-O0"]
         with self.assertRaisesRegex(RuntimeError, "unmatched build"):
             check_builds(dict(A=a, B=b), args)

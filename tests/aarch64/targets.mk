@@ -62,18 +62,22 @@ $(BUILD)/a64-%: tests/aarch64/%.cpp tests/aarch64/observe.hpp tests/aarch64/targ
 -include $(A64_CHECKS:=.d)
 
 # Generated assembly text is assembled only in this offline consistency test.
+# Separate llvm profiles per binary, including alternate invocations.
+a64_run = $(if $(ZPAQ_A64_PROFILE_DIR),LLVM_PROFILE_FILE="$(ZPAQ_A64_PROFILE_DIR)/$(notdir $(1))-%p.profraw" )$(1)
 .PHONY: check-a64-assembler
 check-a64-assembler: $(BUILD)/a64-assembler
-	$(PYTHON) tests/aarch64/assemble.py $<
+	$(if $(ZPAQ_A64_PROFILE_DIR),LLVM_PROFILE_FILE="$(ZPAQ_A64_PROFILE_DIR)/a64-assembler-%p.profraw" )$(PYTHON) tests/aarch64/assemble.py $<
 
 -include $(BUILD)/a64-assembler.d
 
 check-a64-observers: $(A64_CHECKS) check-a64-assembler
-	@set -e; for program in $(A64_CHECKS); do "$$program"; done
+	@set -e; $(foreach input,$(A64_CHECKS),$(call a64_run,$(input));)
 ifneq (,$(filter cache,$(A64_TESTS)))
-	@$(BUILD)/a64-bytes --padded
-	@$(BUILD)/a64-policy full
-	@set -e; for n in 1 4 8; do for d in 0 1; do $(BUILD)/a64-cache workers $$n $$d; done; done
-	@set -e; for limit in entries bytes keys; do $(BUILD)/a64-cache $$limit; done
+	@$(call a64_run,$(BUILD)/a64-bytes) --padded
+	@$(call a64_run,$(BUILD)/a64-policy) full
+	@$(call a64_run,$(BUILD)/a64-history) 715
+	@$(call a64_run,$(BUILD)/a64-history) 737
+	@set -e; for n in 1 4 8; do for d in 0 1; do $(call a64_run,$(BUILD)/a64-cache) workers $$n $$d; done; done
+	@set -e; for limit in entries bytes keys; do $(call a64_run,$(BUILD)/a64-cache) $$limit; done
 endif
 	$(PYTHON) tests/aarch64/protocol_test.py
