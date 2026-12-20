@@ -102,3 +102,34 @@ benchmark-matrix:
 
 # Opt-in ARM builds and tests keep isolated output paths.
 -include tests/aarch64/targets.mk
+
+# Native macOS ARM64. Keep the baseline, LTO and instrumented objects separate.
+PGO_DIR := $(abspath build/pgo-a64)
+PGO_PROFILE := $(PGO_DIR)/training.profdata
+PGO_USE := -fprofile-instr-use=$(PGO_PROFILE)
+PGO_GEN := -fprofile-instr-generate
+define build_a64_variant
+$(MAKE) jit-a64 A64_BUILD=build/pgo-a64/$(1) A64_JIT=1 A64_NATIVE=1 \
+  CXXFLAGS="-O3 -march=native $(2)" LDFLAGS="$(LDFLAGS) $(2)"
+endef
+
+.PHONY: pgo-baseline pgo-lto pgo-train jit-a64-pgo
+pgo-baseline:
+	$(call build_a64_variant,B,)
+pgo-lto:
+	$(call build_a64_variant,C,-flto)
+pgo-train:
+	$(call build_a64_variant,instrumented,-flto $(PGO_GEN))
+	$(PYTHON) tests/benchmarks/train_a64.py $(PGO_DIR)
+jit-a64-pgo: pgo-train
+	$(call build_a64_variant,refined,-flto $(PGO_USE))
+
+ifeq ($(BUILD),build/pgo-a64/refined)
+$(APP_OBJ) $(LIB_OBJ): $(PGO_PROFILE)
+endif
+
+# Profile feedback on transforms.cpp regresses ARM64 level-1 LZ77.
+# Retain -O3 and LTO for this translation unit.
+ifeq ($(BUILD),build/pgo-a64/refined)
+$(BUILD)/src/libzpaq/transforms.o: override CXXFLAGS := $(filter-out -fprofile-instr-use=%,$(CXXFLAGS))
+endif
