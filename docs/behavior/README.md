@@ -2,7 +2,9 @@
 
 A referência é o commit `9ab539f644e364f0d92e2918b90ce2534c75653f`. O [manual](../../zpaq.pod) descreve o uso esperado. Os testes preservam o que o executável e a biblioteca originais produziram no macOS ARM64 com o interpretador ZPAQL.
 
-## Particularidades preservadas
+## Resultados históricos da referência
+
+A [matriz de correções funcionais](../testing/correcoes-funcionais.md) identifica as diferenças intencionais da implementação atual. Entre elas estão a leitura de cabeçalhos divididos, os metadados em streaming, a verificação sem escrita e a comunicação de erros ao chamador.
 
 | Operação | Resultado observado | Evidência |
 |---|---|---|
@@ -37,9 +39,9 @@ O leitor ignora menos de nove bytes restantes no fim de um índice. Um registro 
 
 ## Falhas de escrita na extração indexada
 
-Na revisão `53a9dab`, a extração pode retornar zero mesmo com dados incompletos quando o arquivo abriu normalmente e `fwrite` gravou menos bytes que o solicitado. A versão otimizada conserva esse comportamento. O teste [extraction_faults.py](../../tests/support/extraction_faults.py) limita a primeira gravação a um byte e verifica o posicionamento das demais, inclusive quando também falha a primeira tentativa de reposicionamento após essa gravação. A reprodução usa uma cópia temporária do módulo, sem provocar uma falha real no dispositivo.
+Na revisão `53a9dab`, uma gravação parcial podia retornar sucesso e aplicar a data original a uma cópia incompleta. Na implementação atual, [extraction_faults.py](../../tests/support/extraction_faults.py) induz uma gravação curta e uma falha de reposicionamento em execuções separadas. Ambas devem retornar 1, interromper a gravação do trecho e deixar de aplicar a data do original.
 
-O retorno zero nesse caso não assegura que a cópia restaurada esteja íntegra. Passar a comunicar o erro ao chamador requer uma alteração funcional separada.
+Os [testes de escrita](../../tests/fixes/test_writes.py) também cobrem o fechamento dos arquivos, a saída em streaming, a preservação do histórico e a repetição de uma atualização após falha.
 
 ## Matriz de rastreabilidade
 

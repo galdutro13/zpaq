@@ -59,6 +59,7 @@ struct ArchiveState {
 
   int64_t indexedDataSize = 0;   // total D block size from H blocks
   int64_t declaredDataSize = 0;  // total D block size from C blocks
+  bool indexOnly() const noexcept { return indexedDataSize>0 && declaredDataSize==0; }
   vector<Fragment> fragments;
   FileMap entries;               // archived files
   FileMap external;              // local files to add or compare

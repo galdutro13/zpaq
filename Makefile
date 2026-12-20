@@ -25,7 +25,7 @@ ARCHIVE_DEPS=$(filter $(BUILD)/src/platform/%,$(APP_OBJ)) \
     $(addprefix $(BUILD)/src/archive/,io.o journal.o reader.o selection.o deduplication.o compress_jobs.o)
 REF=build/reference/zpaq
 
-.PHONY: all install clean check check-characterization check-regression check-contract \
+.PHONY: all install clean check check-characterization check-regression check-fixes check-contract \
         check-api check-compat coverage coverage-reference check-sanitize check-tsan benchmark benchmark-matrix
 all: $(BIN) zpaq.1
 
@@ -53,6 +53,7 @@ install: all
 
 clean:
 	$(RM) -r build/release build/coverage build/coverage-reference build/coverage-smoke build/sanitize build/tsan build/reference
+	$(RM) -r build/jit-a64/local
 	$(RM) zpaq libzpaq.a zpaq.1
 
 $(REF): tests/support/reference.py
@@ -71,7 +72,7 @@ check-api: $(OLD_API)
 	  echo "$$message" | grep -Fq 'libzpaq requires C++23' || { echo "$$message"; exit 1; }
 	$(if $(ZPAQ_API_PROFILE),LLVM_PROFILE_FILE="$(ZPAQ_API_PROFILE)") $(OLD_API)
 
-check-characterization check-regression: $(BIN)
+check-characterization check-regression check-fixes: $(BIN)
 	$(PYTHON) tests/run.py --binary $(BIN) $(@:check-%=%)
 
 $(ARCHIVE_TEST): tests/contract/archive.cpp $(ARCHIVE_DEPS) $(LIB)
@@ -85,7 +86,7 @@ check-contract: $(CONTRACT) $(ARCHIVE_TEST) $(BIN)
 check-compat: $(BIN) $(REF)
 	$(PYTHON) tests/run.py --binary $(BIN) compatibility
 
-check: check-characterization check-regression check-contract check-api check-compat
+check: check-characterization check-regression check-fixes check-contract check-api check-compat
 
 coverage-reference: $(REF)
 	$(PYTHON) tests/support/baseline.py

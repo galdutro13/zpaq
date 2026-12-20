@@ -2,18 +2,38 @@
 #include "platform/filesystem.h"
 #include "platform/time.h"
 #include "platform/encoding.h"
+#include <filesystem>
+
+#ifdef unix
+#include <sys/file.h>
+#endif
 
 namespace zpaq {
 
+void FileHandle::lockForUpdate() const {
+  assert(*this);
+#ifdef unix
+  if (flock(fileno(file), LOCK_EX | LOCK_NB)!=0)
+#else
+  // Reserve a byte outside the archive so ordinary readers can still read it.
+  OVERLAPPED position{};
+  position.OffsetHigh=0x7fffffff;
+  if (!LockFileEx(file, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY,
+                  0, 1, 0, &position))
+#endif
+    error("cannot lock archive for update");
+}
+
 #ifndef unix
-// Open file. Only modes "rb", "wb", "rb+" and "wb+" are supported.
+// Match the truncation and exclusive-creation rules of the Unix modes.
 FP fopen(const char* filename, MODE mode) {
   assert(filename);
   DWORD access=0;
-  if (mode!=WB) access=GENERIC_READ;
+  if (mode!=WB && mode!=WBEXCL) access=GENERIC_READ;
   if (mode!=RB) access|=GENERIC_WRITE;
-  DWORD disp=OPEN_ALWAYS;  // wb or wb+
+  DWORD disp=CREATE_ALWAYS;  // wb or wb+ must also truncate an existing file
   if (mode==RB || mode==RBPLUS) disp=OPEN_EXISTING;
+  if (mode==WBEXCL) disp=CREATE_NEW;
   DWORD share=FILE_SHARE_READ;
   if (mode==RB) share|=FILE_SHARE_WRITE|FILE_SHARE_DELETE;
   return CreateFile(utow(filename).c_str(), access, share,
@@ -47,16 +67,16 @@ int fseeko(FP fp, int64_t offset, int origin) {
   if (origin==SEEK_SET) origin=FILE_BEGIN;
   else if (origin==SEEK_CUR) origin=FILE_CURRENT;
   else if (origin==SEEK_END) origin=FILE_END;
-  LONG h=uint64_t(offset)>>32;
-  SetFilePointer(fp, offset&0xffffffffull, &h, origin);
-  return GetLastError()!=NO_ERROR;
+  LARGE_INTEGER distance;
+  distance.QuadPart=offset;
+  return !SetFilePointerEx(fp, distance, nullptr, origin);
 }
 
 // Get file position
 int64_t ftello(FP fp) {
-  LONG h=0;
-  DWORD r=SetFilePointer(fp, 0, &h, FILE_CURRENT);
-  return r+(uint64_t(h)<<32);
+  LARGE_INTEGER position;
+  return SetFilePointerEx(fp, LARGE_INTEGER{}, &position, FILE_CURRENT)
+      ? position.QuadPart : -1;
 }
 
 #endif
@@ -119,10 +139,10 @@ void printerr(const char* filename) {
 #endif
 
 // Close fp if open. Set date and attributes unless 0
-void close(const char* filename, int64_t date, int64_t attr, FP fp) {
+bool close(const char* filename, int64_t date, int64_t attr, FP fp) {
   assert(filename);
 #ifdef unix
-  if (fp!=FPNULL) fclose(fp);
+  if (fp!=FPNULL && fclose(fp)!=0) return false;
   if (date>0) {
     struct utimbuf ub;
     ub.actime=time(NULL);
@@ -154,10 +174,11 @@ void close(const char* filename, int64_t date, int64_t attr, FP fp) {
       SetFileTime(fp, NULL, NULL, &ft);
     }
   }
-  if (fp!=FPNULL) CloseHandle(fp);
+  if (fp!=FPNULL && !CloseHandle(fp)) return false;
   if ((attr&255)=='w' && !ads)
     SetFileAttributes(utow(filename).c_str(), attr>>8);
 #endif
+  return true;
 }
 
 // Print file open error and throw exception
@@ -166,27 +187,34 @@ void ioerr(const char* msg) {
   throw std::runtime_error(msg);
 }
 
-// Create directories as needed. For example if path="/tmp/foo/bar"
-// then create directories /, /tmp, and /tmp/foo unless they exist.
-// Set date and attributes if not 0.
-void makepath(string path, int64_t date, int64_t attr) {
-  for (unsigned i=0; i<path.size(); ++i) {
-    if (path[i]=='\\' || path[i]=='/') {
-      path[i]=0;
+static std::filesystem::path nativePath(const string& name) {
 #ifdef unix
-      mkdir(path.c_str(), 0777);
+  return name;
 #else
-      CreateDirectory(utow(path.c_str()).c_str(), 0);
+  return utow(name.c_str());
 #endif
-      path[i]='/';
-    }
-  }
+}
 
-  // Set date and attributes
-  string filename=path;
-  if (filename!="" && filename[filename.size()-1]=='/')
-    filename=filename.substr(0, filename.size()-1);  // remove trailing slash
-  close(filename.c_str(), date, attr);
+bool directoryExists(const string& path) {
+  std::error_code ec;
+  return std::filesystem::is_directory(nativePath(path), ec);
+}
+
+// A trailing slash includes the directory itself in the parent path.
+bool makepath(const string& path, int64_t date, int64_t attr) {
+  const auto parent=nativePath(path).parent_path();
+  if (parent.empty()) return true;
+  std::error_code ec;
+  std::filesystem::create_directories(parent, ec);
+  if (ec) {
+    printUTF8(path.c_str(), stderr);
+    fprintf(stderr, ": %s\n", ec.message().c_str());
+    return false;
+  }
+  // Only an explicit directory entry carries directory metadata.
+  if (path.ends_with('/') && (date || attr))
+    return close(path.substr(0, path.size()-1).c_str(), date, attr);
+  return true;
 }
 
 #ifndef unix
@@ -195,7 +223,7 @@ void makepath(string path, int64_t date, int64_t attr) {
 int truncate(const char* filename, int64_t length) {
   std::wstring w=utow(filename);
   HANDLE out=CreateFile(w.c_str(), GENERIC_READ | GENERIC_WRITE,
-                        0, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+                        FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
   if (out!=INVALID_HANDLE_VALUE) {
     LONG hi=length>>32;
     if (SetFilePointer(out, length, &hi, FILE_BEGIN)

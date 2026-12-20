@@ -22,45 +22,36 @@ string dateToString(int64_t date) {
   return s;
 }
 
-// Convert seconds since 0000 1/1/1970 to 64 bit decimal YYYYMMDDHHMMSS
-// Valid from 1970 to 2099.
-int64_t decimal_time(time_t tt) {
-  if (tt==-1) tt=0;
-  int64_t t=(sizeof(tt)==4) ? unsigned(tt) : tt;
-  const int second=t%60;
-  const int minute=t/60%60;
-  const int hour=t/3600%24;
-  t/=86400;  // days since Jan 1 1970
-  const int term=t/1461;  // 4 year terms since 1970
-  t%=1461;
-  t+=(t>=59);  // insert Feb 29 on non leap years
-  t+=(t>=425);
-  t+=(t>=1157);
-  const int year=term*4+t/366+1970;  // actual year
-  t%=366;
-  t+=(t>=60)*2;  // make Feb. 31 days
-  t+=(t>=123);   // insert Apr 31
-  t+=(t>=185);   // insert June 31
-  t+=(t>=278);   // insert Sept 31
-  t+=(t>=340);   // insert Nov 31
-  const int month=t/31+1;
-  const int day=t%31+1;
-  return year*10000000000LL+month*100000000+day*1000000
-         +hour*10000+minute*100+second;
+// UTC calendar arithmetic is independent of the host timezone and time_t width.
+static std::chrono::year_month_day calendarDay(int64_t date) {
+  using namespace std::chrono;
+  return year{int(date/10000000000LL)} / month{unsigned(date/100000000%100)}
+         / day{unsigned(date/1000000%100)};
 }
 
-// Convert decimal date to time_t - inverse of decimal_time()
-time_t unix_time(int64_t date) {
+bool validDate(int64_t date) {
+  return date>=19000101000000LL && date<=29991231235959LL &&
+         calendarDay(date).ok() && date/10000%100<24 &&
+         date/100%100<60 && date%100<60;
+}
+
+int64_t decimal_time(int64_t secondsSinceEpoch) {
+  using namespace std::chrono;
+  const sys_seconds t{seconds{secondsSinceEpoch}};
+  const auto midnight=floor<days>(t);
+  const year_month_day date{midnight};
+  const hh_mm_ss clock{t-midnight};
+  return int(date.year())*10000000000LL+unsigned(date.month())*100000000LL
+      +unsigned(date.day())*1000000LL+clock.hours().count()*10000
+      +clock.minutes().count()*100+clock.seconds().count();
+}
+
+int64_t unix_time(int64_t date) {
+  using namespace std::chrono;
   if (date<=0) return -1;
-  static const int days[12]={0,31,59,90,120,151,181,212,243,273,304,334};
-  const int year=date/10000000000LL%10000;
-  const int month=(date/100000000%100-1)%12;
-  const int day=date/1000000%100;
-  const int hour=date/10000%100;
-  const int min=date/100%100;
-  const int sec=date%100;
-  return (day-1+days[month]+(year%4==0 && month>1)+((year-1970)*1461+1)/4)
-    *86400+hour*3600+min*60+sec;
+  const auto t=sys_days{calendarDay(date)}+hours{date/10000%100}
+      +minutes{date/100%100}+seconds{date%100};
+  return t.time_since_epoch().count();
 }
 
 }  // namespace zpaq

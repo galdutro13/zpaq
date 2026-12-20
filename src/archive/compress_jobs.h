@@ -2,6 +2,7 @@
 #pragma once
 
 #include "platform/threads.h"
+#include <exception>
 
 namespace zpaq {
 
@@ -22,18 +23,25 @@ class CompressJob {
   size_t front = 0;
   libzpaq::Writer* out;
   Semaphore empty;
+  std::exception_ptr failure;
   ThreadGroup workers;
 
   void compress(size_t index);
   void writeBlocks();
+  void cancel();
+  void fail(std::exception_ptr reason);
 
 public:
+  struct CompressionError {};
   vector<int> csize;  // compressed block sizes in archive order
   CompressJob(unsigned threads, libzpaq::Writer* output):
       slots(threads), out(output), empty(threads),
       workers(slots.size()+1) {}
   ~CompressJob();
-  void join() { workers.join(); }
+  void join() {
+    workers.join();
+    if (failure) std::rethrow_exception(failure);
+  }
   void write(StringBuffer& s, const char* filename, const string& method,
              const char* comment=nullptr, bool prepare=false);
 };

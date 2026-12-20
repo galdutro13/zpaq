@@ -7,6 +7,7 @@
 #include "common/byte_order.h"
 #include "libzpaq/config.h"
 #include "platform/time.h"
+#include "platform/utf16.h"
 #include "platform/threads.h"
 #include <atomic>
 #include <chrono>
@@ -38,6 +39,37 @@ concept Loadable = requires(const char* p) {
 
 static_assert(Loadable<uint16_t> && Loadable<uint32_t> && Loadable<uint64_t>);
 static_assert(!Loadable<bool> && !Loadable<int32_t> && !Loadable<uint8_t>);
+
+static void windowsNames() {
+  // Verify each direction independently. An incorrect six-byte encoding
+  // also round-trips when the same codec is used at both ends.
+  using Unit = zpaq::Utf16Char;
+  using Wide = std::basic_string<Unit>;
+  const Wide name{'a', '\\', 0xe7, 0x4e2d, 0xd83d, 0xde00, '.', 'z'};
+  const char* bytes = "a/\xc3\xa7\xe4\xb8\xad\xf0\x9f\x98\x80.z";
+  CHECK(wtou(name.c_str()) == bytes);
+  CHECK(utow(bytes) == name);
+  auto console = name;
+  console[1] = '/';
+  CHECK(utow(bytes, '/') == console);
+  // Windows archives written by 7.15 encoded each surrogate separately.
+  CHECK(utow("\xed\xa0\xbd\xed\xb8\x80") == Wide({0xd83d, 0xde00}));
+  const string old = "a/\xc3\xa7\xe4\xb8\xad\xed\xa0\xbd\xed\xb8\x80.z";
+  CHECK(windowsPasswordBytes(bytes) == old);
+  auto legacy = old + old + "\xed\x95\x9c";
+  normalizeWindowsName(legacy);
+  CHECK(legacy == string(bytes) + bytes + "\xed\x95\x9c");
+  normalizeWindowsName(legacy);
+  CHECK(legacy == string(bytes) + bytes + "\xed\x95\x9c");
+  const Wide limits{0xd800, 0xdc00, 0xdbff, 0xdfff};
+  const char* edges = "\xf0\x90\x80\x80\xf4\x8f\xbf\xbf";
+  CHECK(wtou(limits.c_str()) == edges);
+  CHECK(utow(edges) == limits);
+  CHECK(utow("a\xf0\x9f\x98\x80.txt") != utow("a.txt"));
+  CHECK(utow("a\xf0\x9f\x98") == Wide(1, 'a'));
+  CHECK(utow("\xf0\x8f\xbf\xbf\xf4\x90\x80\x80").empty());
+  CHECK(utow(nullptr).empty() && wtou(nullptr).empty());
+}
 
 static void unalignedWords() {
   using zpaq_detail::loadWord;
@@ -177,6 +209,26 @@ static void interruptedProducer() {
     throw Interrupted();
   }
   catch (const Interrupted&) {}
+}
+
+static void replacementModes(const string& directory) {
+  const string path = directory + "/replacement";
+  for (auto mode : {WB, WBPLUS}) {
+    FileHandle file(path.c_str(), WBEXCL);
+    CHECK(file && fwrite("longer", 1, 6, file.get()) == 6 && file.reset());
+    CHECK(!FileHandle(path.c_str(), WBEXCL));
+    file.open(path.c_str(), RBPLUS);
+    CHECK(file && !fseeko(file.get(), 0, SEEK_END) && ftello(file.get()) == 6);
+    CHECK(file.reset());
+    file.open(path.c_str(), mode);
+    CHECK(file && !fseeko(file.get(), 0, SEEK_END) && ftello(file.get()) == 0);
+    CHECK(fwrite("new", 1, 3, file.get()) == 3 && file.reset());
+    file.open(path.c_str(), RB);
+    char data[6];
+    CHECK(file && fread(data, 1, sizeof(data), file.get()) == 3);
+    CHECK(!memcmp(data, "new", 3) && file.reset());
+    CHECK(delete_file(path.c_str()));
+  }
 }
 
 static void ownership(const string& directory) {
@@ -398,7 +450,7 @@ static void selection() {
   CHECK(renamePath(options, "src/file") == "dest/file");
   CHECK(renamePath(options, "src") == "dest");
   CHECK(renamePath(options, "sr") == "sr");
-  CHECK(renamePath(options, "src2/file") == "dest2/file");
+  CHECK(renamePath(options, "src2/file") == "src2/file");
   CHECK(isSelected(options, "src/file"));
   CHECK(!isSelected(options, "src2/file"));
   CHECK(isSelected(options, "dest/file", true));
@@ -409,6 +461,8 @@ static void selection() {
   options.onlyfiles.push_back("src/*.txt");
   options.notfiles.push_back("src/?.txt");
   CHECK(isSelected(options, "src/ok.txt"));
+  CHECK(isSelected(options, "dest/ok.txt", true));
+  CHECK(!isSelected(options, "dest/x.txt", true));
   CHECK(!isSelected(options, "src/x.txt"));
   CHECK(!isSelected(options, "src/plain"));
   CHECK(subpart("arc*??", 12345) == "arc12345");
@@ -610,10 +664,12 @@ static void journal() {
 int main(int argc, char** argv) {
   try {
     CHECK(argc == 2);
+    replacementModes(argv[1]);
     ownership(argv[1]);
     readerKeys(argv[1]);
     partBoundaries(argv[1]);
     bufferedOutput(argv[1]);
+    windowsNames();
     unalignedWords();
     journalWidths();
     defaults();

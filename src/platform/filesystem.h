@@ -13,13 +13,14 @@ constexpr FP FPNULL=nullptr;
 using FileMode = const char*;
 const char* const RB="rb";
 const char* const WB="wb";
+const char* const WBEXCL="wbx";
 const char* const RBPLUS="rb+";
 const char* const WBPLUS="wb+";
 
 #else // Windows
 typedef HANDLE FP;
 const FP FPNULL=INVALID_HANDLE_VALUE;
-typedef enum {RB, WB, RBPLUS, WBPLUS} MODE;  // fopen modes
+typedef enum {RB, WB, RBPLUS, WBPLUS, WBEXCL} MODE;  // fopen modes
 using FileMode = MODE;
 
 FP fopen(const char* filename, MODE mode);
@@ -43,10 +44,11 @@ public:
   ~FileHandle() { reset(); }
 
   FP get() const noexcept { return file; }
+  void lockForUpdate() const;
   explicit operator bool() const noexcept { return file!=FPNULL; }
   FP release() noexcept { return std::exchange(file, FPNULL); }
-  void reset() noexcept {
-    if (file!=FPNULL) fclose(release());
+  bool reset() noexcept {
+    return file==FPNULL || fclose(release())==0;
   }
   void open(const char* name, FileMode mode) {
     reset();
@@ -54,12 +56,22 @@ public:
   }
 };
 
+inline bool writeFailed(FP fp) {
+#ifdef unix
+  return ferror(fp)!=0;
+#else
+  (void)fp;
+  return false;  // WriteFile is unbuffered and reports the byte count directly.
+#endif
+}
+
 bool exists(string filename);
 bool delete_file(const char* filename);
 void printerr(const char* filename);
-void close(const char* filename, int64_t date, int64_t attr, FP fp=FPNULL);
+bool close(const char* filename, int64_t date, int64_t attr, FP fp=FPNULL);
 void ioerr(const char* msg);
-void makepath(string path, int64_t date=0, int64_t attr=0);
+bool directoryExists(const string& path);
+bool makepath(const string& path, int64_t date=0, int64_t attr=0);
 string attrToString(int64_t attrib);
 
 // Windows API functions not in Windows XP to be dynamically loaded

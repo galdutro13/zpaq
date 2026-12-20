@@ -9,9 +9,85 @@
 #include "archive/packing.h"
 #include "archive/compress_jobs.h"
 #include "platform/time.h"
+#include <filesystem>
 #include <optional>
 
 namespace zpaq {
+
+// Declare before the corresponding OutputArchive so stdio closes before
+// rollback. Keep both guards armed until the data and the index have closed.
+struct PendingAppend {
+  const char* path;
+  bool existing;
+  int64_t start=-1;
+
+  void commit() noexcept { start=-1; }
+  ~PendingAppend() {
+    if (start<0 || !*path) return;
+    if (existing ? truncate(path, start)!=0 : !delete_file(path)) printerr(path);
+  }
+};
+
+// Truncating an append can undo an interrupted write, but it cannot
+// restore overwritten history. Only a real rewind needs a sibling file.
+class Rewind {
+  std::filesystem::path original, temporary;
+  string name;
+public:
+  bool active() const noexcept { return !temporary.empty(); }
+  ~Rewind() {
+    if (active()) {
+      std::error_code ec;
+      std::filesystem::remove(temporary, ec);
+      if (ec) fprintf(stderr, "cannot remove temporary archive: %s\n", ec.message().c_str());
+    }
+  }
+
+  const char* prepare(const string& path, int64_t prefix) {
+    namespace fs=std::filesystem;
+#ifdef unix
+    original=fs::canonical(path);
+#else
+    original=fs::canonical(utow(path.c_str()));
+#endif
+    if (fs::file_size(original)<=uint64_t(prefix)) return path.c_str();
+    FileHandle input(path.c_str(), RBPLUS);
+    if (!input) ioerr(path.c_str());
+    unsigned char nonce[16];
+    libzpaq::random(reinterpret_cast<char*>(nonce), sizeof(nonce));
+    string leaf=".zpaq-";
+    for (auto byte : nonce) {
+      constexpr char hex[]="0123456789abcdef";
+      leaf+=hex[byte>>4];
+      leaf+=hex[byte&15];
+    }
+    auto candidate=original.parent_path()/leaf;
+#ifdef unix
+    name=candidate.string();
+#else
+    name=wtou(candidate.c_str());
+#endif
+    FileHandle output(name.c_str(), WBEXCL);
+    if (!output) ioerr(name.c_str());
+    temporary=std::move(candidate);
+    fs::permissions(temporary, fs::status(original).permissions());
+    char buffer[65536];
+    while (prefix>0) {
+      const size_t n=std::min<int64_t>(sizeof(buffer), prefix);
+      if (fread(buffer, 1, n, input.get())!=n) ioerr(path.c_str());
+      if (fwrite(buffer, 1, n, output.get())!=n || writeFailed(output.get())) ioerr(name.c_str());
+      prefix-=n;
+    }
+    if (!output.reset()) ioerr(name.c_str());
+    return name.c_str();
+  }
+
+  void publish() {
+    if (!active()) return;
+    std::filesystem::rename(temporary, original);
+    temporary.clear();
+  }
+};
 
 // Sort by sortkey, then by full path
 static bool compareFilename(FileMap::iterator ap, FileMap::iterator bp) {
@@ -37,19 +113,13 @@ struct WriterPair: public libzpaq::Writer {
 static void configureCompression(Options& options, const ArchiveState& state, Update& update) {
   // Set method
   if (options.method=="") options.method="1";
-  if (options.method.size()==1) {  // set default block size
-    if (options.method[0]>='2' && options.method[0]<='9') options.method+="6";
-    else options.method+="4";
-  }
-  if (strchr("0123456789xs", options.method[0])==0)
-    error("-method must begin with 0..5, x, s");
+  if (options.method.size()==1) options.method+=itos(options.blockExponent);
   assert(options.method.size()>=2);
   if (options.method[0]=='s' && options.index) error("cannot index in streaming mode");
 
   // Set block and fragment sizes
   if (options.fragment<0) options.fragment=0;
-  const int log_blocksize=20+atoi(options.method.c_str()+1);
-  if (log_blocksize<20 || log_blocksize>31) error("blocksize must be 0..11");
+  const int log_blocksize=20+options.blockExponent;
   update.blocksize=(1u<<log_blocksize)-4096;
   update.maxFragment=options.fragment>19 || (8128u<<options.fragment)>update.blocksize-12
       ? update.blocksize-12 : 8128u<<options.fragment;
@@ -184,8 +254,12 @@ static int writeIndex(const Options& options, ArchiveState& state, Update& updat
 }
 
 // Add or delete files from archive. Return 1 if error else 0.
-int add(Options& options) {
+int add(Options& options, bool existingHistory) try {
   ArchiveState state;
+  const string part0=subpart(options.archive, 0);
+  const bool multipart=part0!=options.archive;
+  if (multipart && options.version!=DEFAULT_VERSION)
+    error("cannot truncate a multipart archive");
 
   Update update;
   // Read archive or index into fragments, entries, versions.
@@ -193,8 +267,10 @@ int add(Options& options) {
   string arcname=options.archive;  // input archive name
   if (options.index) arcname=options.index;
   int64_t header_pos=0;
-  if (exists(subpart(arcname, 1).c_str()))
+  if (existingHistory)
     header_pos=readArchive(options, state, arcname.c_str(), &update.errors);
+  if (update.errors) error("cannot update an incomplete index");
+  if (!options.index && state.indexOnly()) error("cannot update an index as a data archive");
 
   // Set arcname, offset, header_pos, and salt to open out archive
   arcname=options.archive;  // output file name
@@ -205,10 +281,10 @@ int add(Options& options) {
   // Remote archive
   if (options.index) {
     if (state.declaredDataSize>0) error("index is a regular archive");
-    if (options.version!=DEFAULT_VERSION) error("cannot truncate with an index");
     offset=header_pos+state.indexedDataSize;
     header_pos=32*(options.password && offset==0);
     arcname=subpart(options.archive, state.versions.size());
+    if (multipart && arcname==part0) error("too many archive parts");
     if (exists(arcname.c_str())) {
       printUTF8(arcname.c_str(), stderr);
       fprintf(stderr, ": archive exists\n");
@@ -226,17 +302,20 @@ int add(Options& options) {
   // Local single or multi-part archive
   else {
     int parts=0;  // number of existing parts in multipart
-    string part0=subpart(options.archive, 0);
-    if (part0!=options.archive) {  // multi-part?
+    if (multipart) {
       for (int i=1;; ++i) {
         string partname=subpart(options.archive, i);
         if (partname==part0) error("too many archive parts");
         FileHandle fp(partname.c_str(), RB);
         if (!fp) break;
         ++parts;
-        fseeko(fp.get(), 0, SEEK_END);
-        offset+=ftello(fp.get());
+        if (fseeko(fp.get(), 0, SEEK_END)) ioerr(partname.c_str());
+        const int64_t size=ftello(fp.get());
+        if (size<0) ioerr(partname.c_str());
+        offset+=size;
       }
+      // A new part cannot replace an uncommitted tail in a previous one.
+      if (offset!=header_pos) error("incomplete multipart archive");
       header_pos=32*(options.password && parts==0);
       arcname=subpart(options.archive, parts+1);
       if (exists(arcname.c_str())) error("part exists");
@@ -244,13 +323,13 @@ int add(Options& options) {
 
     // Get salt from first part if it exists
     if (options.password) {
-      FileHandle fp(subpart(options.archive, 1).c_str(), RB);
-      if (!fp) {
+      if (!existingHistory) {
         if (header_pos>32) error("archive first part not found");
         header_pos=32;
       }
       else {
-        if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
+        InputArchive raw(options.archive.c_str());
+        if (raw.readField(salt, 32)!=32) error("cannot read salt");
       }
     }
   }
@@ -266,22 +345,32 @@ int add(Options& options) {
   if (archive_exists!=exists(subpart(options.archive, 1).c_str()))
     error("archive access is intermittent");
 
+  if (options.method[0]!='s' && state.versions.back().lastdate>=29991231235959LL)
+    error("no later version date can be represented");
+
   // Open output
-  OutputArchive out(arcname.c_str(), options.password, salt, offset);
+  Rewind rewind;
+  PendingAppend data{arcname.c_str(), existingHistory && !options.index && !multipart};
+  if (data.existing && options.version!=DEFAULT_VERSION)
+    data.path=rewind.prepare(arcname, header_pos);
+  OutputArchive out(data.path, options.password, salt, offset, !data.existing);
+  data.start=header_pos;
+  // Opening a new part also makes any alias of it visible. Reject a
+  // conflicting new index before submitting data to the compression queue.
+  if (options.index && !existingHistory && exists(options.index))
+    error("index destination already in use");
   out.seek(header_pos, SEEK_SET);
 
   // Metadata-only updates still write a transaction and may truncate it.
   // They need neither compression workers nor a fragment lookup table.
   const bool hasFiles=!update.candidates.empty();
-  CompressJob job(hasFiles ? options.threads : 0, &out);
   printf(
       "Adding %1.6f MB in %d files -method %s -threads %d at %s.\n",
       update.total_size/1000000.0, int(update.candidates.size()), options.method.c_str(), options.threads,
       dateToString(options.date).c_str());
 
   if (options.method[0]=='s') {
-    if (hasFiles) packStreams(options, update, job);
-    job.join();
+    if (hasFiles) packStreams(options, update, out);
 
     // Done
     const int64_t outsize=out.tell();
@@ -291,6 +380,11 @@ int add(Options& options) {
         double(outsize-header_pos),
         double(outsize));
     out.close();
+    if (update.errors && rewind.active()) return 1;
+    if (update.errors && !arcname.empty() && truncate(data.path, outsize))
+      ioerr(data.path);
+    data.commit();
+    rewind.publish();
     return update.errors>0;
   }  // end if streaming
 
@@ -306,22 +400,30 @@ int add(Options& options) {
 
   // Build htinv for fast lookups of sha1 in fragments
   std::optional<FragmentIndex> htinv;
-  if (hasFiles)
+  if (hasFiles) {
+    // total_size is nonnegative and has at most 63 significant bits.
+    const int64_t estimate=options.fragment>=53 ? 0 :
+        update.total_size>>(10+options.fragment);
     htinv.emplace(state.fragments, state.fragments.size()+
-                  (update.total_size>>(10+options.fragment))+update.candidates.size());
+                  estimate+update.candidates.size());
+  }
   const unsigned htsize=state.fragments.size();  // fragments at start of update
 
   // reserve space for the header block
   writeJidacHeader(&out, options.date, -1, htsize);
   const int64_t header_end=out.tell();
 
+  CompressJob job(hasFiles ? options.threads : 0, &out);
   if (htinv) packFragments(options, state, update, *htinv, job);
   htinv.reset();
   job.join();
 
   // Open index
   salt[0]^='7'^'z';
-  OutputArchive outi(options.index ? options.index : "", options.password, salt, 0);
+  // A size-only run may consult the remote index but cannot advance it.
+  PendingAppend index{options.index && !arcname.empty() ? options.index : "", existingHistory};
+  OutputArchive outi(index.path, options.password, salt, 0, !index.existing);
+  index.start=outi.tell();
   WriterPair wp;
   wp.a=&out;
   if (options.index) wp.b=&outi;
@@ -331,13 +433,16 @@ int add(Options& options) {
   const int changes=writeIndex(options, state, update, job.csize, wp);
 
   // Back up and write the header
-  outi.close();
   int64_t archive_end=out.tell();
   out.seek(header_pos, SEEK_SET);
   writeJidacHeader(&out, options.date, cdatasize, htsize);
   out.seek(0, SEEK_END);
   int64_t archive_size=out.tell();
   out.close();
+  outi.close();
+  data.commit();
+  index.commit();
+  if (update.errors && rewind.active()) return 1;
 
   // Truncate empty update from archive (if not indexed)
   if (!options.index) {
@@ -347,7 +452,7 @@ int add(Options& options) {
       if (archive_end>0) {
         printf("truncating archive from %1.0f to %1.0f\n",
             double(archive_size), double(archive_end));
-        if (truncate(arcname.c_str(), archive_end)) printerr(options.archive.c_str());
+        if (truncate(data.path, archive_end)) ioerr(options.archive.c_str());
       }
       else if (archive_end==0) {
         if (delete_file(arcname.c_str())) {
@@ -355,14 +460,19 @@ int add(Options& options) {
           printUTF8(arcname.c_str());
           printf("\n");
         }
+        else if (!arcname.empty()) ioerr(arcname.c_str());
       }
     }
   }
+  if (archive_end>0) rewind.publish();
   fflush(stdout);
   fprintf(stderr, "\n%1.6f + (%1.6f -> %1.6f -> %1.6f) = %1.6f MB\n",
       header_pos/1000000.0, update.total_size/1000000.0, update.dedupesize/1000000.0,
       (archive_end-header_pos)/1000000.0, archive_end/1000000.0);
   return update.errors>0;
+}
+catch (const CompressJob::CompressionError&) {
+  return 1;  // The compressor has already reported the failing job.
 }
 
 }  // namespace zpaq

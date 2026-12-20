@@ -101,8 +101,12 @@ class Resources(ArchiveCase):
         self.put("a", b"first")
         self.put("b", b"second")
         self.call("a", "arc", "a", "b", "-m00", "-until", DATE, "-t1")
-        self.call("x", "arc", "a", "b", "-to", "same", "same", "-t1")
-        self.assert_file("same", b"second")
+        self.call("x", "arc", "a", "b", "-to", "same", "same", "-t1",
+                  code=0 if self.historical else 2)
+        if self.historical:
+            self.assert_file("same", b"second")
+        else:
+            self.assertFalse((self.root / "same").exists())
         (self.root / "dst/a").mkdir(parents=True)
         result = self.call("x", "arc", "-to", "dst", "-t8", "-force", code=1)
         self.assertIn(b"dst/a", result.stderr)
@@ -145,7 +149,7 @@ class Resources(ArchiveCase):
             for i, (start, end) in enumerate(zip(ends, ends[1:]), 1):
                 self.put(f"{kind}-{i:02}.zpaq", payload[start:end])
             pattern = f"{kind}-??"
-            if key:
+            if key and self.historical:
                 # 7.15 checks four bytes in one read after the salt. A
                 # one-byte part here produces the wrong-password diagnostic.
                 result = self.call("x", pattern, "-test", "-t1", *key, code=2)

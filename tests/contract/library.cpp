@@ -162,6 +162,15 @@ void bufferView() {
   expectError([&] { (void)other.view(); }, "StringBuffer view exceeds allocation");
   other.resize(0);
   CHECK(other.view().empty());
+  other.resize(257);
+  other.put('a');
+  CHECK(other.size() == 258 && other.data()[257] == 'a');
+  other.resize(4097);
+  other.write("xy", 2);
+  CHECK(other.size() == 4099 && other.data()[4097] == 'x' && other.data()[4098] == 'y');
+  other.setLimit(4100);
+  other.resize(4100);
+  expectError([&] { other.put('z'); }, "StringBuffer overflow");
 }
 #endif
 
@@ -369,6 +378,132 @@ void segments() {
   skip.readComment();
   expectError([&] { skip.decompress(); }, "decompression after skipped segment");
 }
+
+#ifndef ZPAQ_HISTORICAL
+constexpr const char* incrementProgram =
+    "comp 0 0 0 0 0 hcomp halt pcomp test ; a> 255 ifnot a++ out endif halt end";
+
+void independentBlocks() {
+  Compressor c;
+  StringBuffer archive, output;
+  c.setOutput(&archive);
+  for (int level : {1, 2}) {
+    c.startBlock(incrementProgram, nullptr);
+    StringBuffer program;
+    CHECK(c.pcomp(&program));
+    Input first("A");
+    c.setInput(&first);
+    c.startSegment("first");
+    CHECK(!c.compress());
+    c.endSegment();
+    c.endBlock();
+    c.startBlock(level);
+    CHECK(!c.pcomp(&program));
+    Input next("Y");
+    c.setInput(&next);
+    c.startSegment("second");
+    CHECK(!c.compress());
+    c.endSegment();
+    c.endBlock();
+  }
+  decompress(&archive, &output);
+  CHECK(bytes(output) == "BYBY");
+}
+
+void verifiedSegment(Decompresser& d, const string& expected, const string& comment="") {
+  SHA1 hash;
+  StringBuffer output, note;
+  d.setOutput(&output);
+  d.setSHA1(&hash);
+  CHECK(d.findFilename());
+  d.readComment(&note);
+  CHECK(bytes(note)==comment);
+  CHECK(!d.decompress());
+  char saved[21]{};
+  d.readSegmentEnd(saved);
+  CHECK(bytes(output)==expected);
+  CHECK(saved[0]==1 && !memcmp(saved+1, hash.result(), 20));
+  d.setOutput(nullptr);
+  d.setSHA1(nullptr);
+}
+
+void explicitPostprocessor() {
+  StringBuffer program, scratch;
+  Compressor compiler;
+  compiler.setOutput(&scratch);
+  compiler.startBlock("comp 0 0 0 0 0 hcomp halt pcomp test ; a> 255 ifnot out out endif halt end", nullptr);
+  CHECK(compiler.pcomp(&program));
+  for (bool prefixed : {true, false}) {
+    StringBuffer archive;
+    Input source("A");
+    Compressor c;
+    c.setVerify(true);
+    c.setOutput(&archive);
+    c.startBlock(incrementProgram, nullptr);
+    c.startSegment();
+    c.setInput(&source);
+    if (prefixed) c.postProcess(program.c_str());
+    else c.postProcess(program.c_str()+2, int(program.size())-2);
+    CHECK(!c.compress());
+    int64_t length=-1;
+    c.endSegmentChecksum(&length);
+    c.endBlock();
+    CHECK(length==2);
+    Decompresser d;
+    d.setInput(&archive);
+    CHECK(d.findBlock());
+    verifiedSegment(d, "AA");
+  }
+}
+
+void blockInputRange() {
+  for (const char* method : {"0", "1", "x0,3ci1", "x0,0ci1"}) {
+    for (int skip : {0, 2, 6}) {
+      StringBuffer src, archive;
+      src.write("abcdef", 6);
+      for (int i=0; i<skip; ++i) src.get();
+      compressBlock(&src, &archive, method, "name", nullptr, true);
+      Decompresser d;
+      d.setInput(&archive);
+      CHECK(d.findBlock());
+      verifiedSegment(d, "abcdef", "6");
+    }
+  }
+}
+
+void independentChecksums() {
+  for (bool firstChecksum : {false, true}) {
+    Compressor c;
+    StringBuffer archive;
+    c.setVerify(true);
+    c.setOutput(&archive);
+    c.startBlock("comp 0 0 0 0 0 hcomp halt end", nullptr);
+    Input first("abc"), next("yz");
+    c.startSegment();
+    c.setInput(&first);
+    CHECK(!c.compress());
+    if (firstChecksum) c.endSegmentChecksum(nullptr, false);
+    else {
+      c.endSegment();
+      CHECK(c.getSize()==3);
+    }
+    c.startSegment();
+    c.setInput(&next);
+    CHECK(!c.compress());
+    int64_t size=0;
+    c.endSegmentChecksum(&size);
+    c.endBlock();
+    CHECK(size==2);
+    Decompresser d;
+    d.setInput(&archive);
+    CHECK(d.findBlock() && d.findFilename());
+    d.readComment();
+    CHECK(!d.decompress());
+    d.readSegmentEnd();
+    verifiedSegment(d, "yz");
+  }
+}
+#endif
 
 // A loaded PCOMP program persists across calls and segments. OUT, HALT
 // emits 0xff for the end marker, even when the segment has no input.
@@ -713,6 +848,7 @@ string execute(string program, U32 value) {
   machine.run(value);
   machine.flush();
   // Run the same program through the independent tracing interface.
+  machine.output = nullptr;
   machine.inith();
   Output trace;
   machine.output = &trace;
@@ -783,6 +919,12 @@ int main(int argc, char** argv) {
     postProcessor();
     builtinModels();
     segments();
+#ifndef ZPAQ_HISTORICAL
+    independentBlocks();
+    explicitPostprocessor();
+    blockInputRange();
+    independentChecksums();
+#endif
     postprocessedSegments(true);
     postprocessedSegments(false);
     unmodeledFrames();

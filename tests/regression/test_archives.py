@@ -83,7 +83,7 @@ class Regression(ArchiveCase):
         self.call("a", "data", "b", "-m0", "-t1", "-until", "2020-01-03")
         whole = arc.read_bytes()
         self.put("truncated.zpaq", whole[:len(prefix)+40])
-        self.call("x", "truncated", "-to", "partial")
+        self.call("x", "truncated", "-to", "partial", code=0 if self.historical else 1)
         self.assert_file("partial/a", b"first-block-payload")
         self.assertFalse((self.root / "partial/b").exists())
         self.assertIn(b"first-block-payload", whole)
@@ -113,9 +113,12 @@ class Regression(ArchiveCase):
         for name in names:
             self.assert_file("out/" + name, b"z" * int(name))
 
-    def test_test_with_index_still_writes(self):
-        # 7.15 enters the index branch before it considers -test.
+    def test_verify_with_index(self):
         self.put("arc.zpaq", (FIXTURES / "single.zpaq").read_bytes())
-        self.golden("test-index", "x", "arc", "-test", "-index", "idx.zpaq")
-        self.golden_bytes("index", (self.root / "idx.zpaq").read_bytes())
+        if self.historical:
+            self.golden("test-index", "x", "arc", "-test", "-index", "idx.zpaq")
+            self.golden_bytes("index", (self.root / "idx.zpaq").read_bytes())
+        else:
+            self.call("x", "arc", "-test", "-index", "idx.zpaq")
+            self.assertFalse((self.root / "idx.zpaq").exists())
         self.assertFalse((self.root / "f").exists())

@@ -3,12 +3,12 @@
 
 #include "platform/system.h"
 
+#ifndef unix
+#include "platform/utf16.h"
+#endif
+
 namespace zpaq {
 
-#ifndef unix
-string wtou(const wchar_t* s);
-std::wstring utow(const char* s, char slash='\\');
-#endif
 void printUTF8(const char* s, FILE* f=stdout);
 
 }  // namespace zpaq

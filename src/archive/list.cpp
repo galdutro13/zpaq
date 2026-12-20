@@ -6,8 +6,18 @@
 #include "platform/encoding.h"
 #include "platform/time.h"
 #include "platform/filesystem.h"
+#include <charconv>
 
 namespace zpaq {
+
+// -all sets a minimum width. Only the root itself carries version totals.
+static unsigned versionRoot(const string& name, unsigned width) {
+  if (!width || name.size()<=width || !name.ends_with('/')) return 0;
+  unsigned version=0;
+  const char* slash=name.data()+name.size()-1;
+  const auto [end, ec]=std::from_chars(name.data(), slash, version);
+  return ec==std::errc{} && end==slash ? version : 0;
+}
 
 // Return p<q for sorting files by decreasing size, then fragment ID list
 static bool compareFragmentList(FileMap::const_iterator p, FileMap::const_iterator q) {
@@ -78,7 +88,8 @@ int list(const Options& options) {
 
   // Read archive into entries, which may be "" for empty.
   int64_t csize=0;
-  if (options.archive!="") csize=readArchive(options, state, options.archive.c_str());
+  int readErrors=0;
+  if (options.archive!="") csize=readArchive(options, state, options.archive.c_str(), &readErrors);
 
   // Read external files into external
   for (unsigned i=0; i<options.files.size(); ++i)
@@ -154,9 +165,8 @@ int list(const Options& options) {
           }
         }
       }
-      unsigned v;  // list version updates, deletes, compressed size
-      if (options.all>0 && p->first.size()==options.all+1u && (v=atoi(p->first.c_str()))>0
-          && v<state.versions.size()) {  // version info
+      const unsigned v=versionRoot(p->first, options.all);
+      if (v>0 && v<state.versions.size()) {  // version info
         printf(" +%d -%d -> %1.0f", state.versions[v].updates, state.versions[v].deletes,
             (v+1<state.versions.size() ? state.versions[v+1].offset : csize)-state.versions[v].offset+0.0);
         if (options.summary<0)  // print fragment range
@@ -210,7 +220,7 @@ int list(const Options& options) {
   if (state.indexedDataSize!=state.declaredDataSize)  // index?
     printf("Note: %1.0f of %1.0f compressed bytes are in archive\n",
         state.declaredDataSize+0.0, state.indexedDataSize+0.0);
-  return 0;
+  return readErrors>0;
 }
 
 }  // namespace zpaq

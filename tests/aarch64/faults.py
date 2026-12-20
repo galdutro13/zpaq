@@ -197,7 +197,7 @@ def exercise(exe, gold, payload, work):
                 check(stderr.count("killed:") == int(value), ("attempt count", stderr))
             else:
                 check(
-                    ("writeThread: injected write failure" if fault == "WRITE" else "job 1:")
+                    ("injected write failure" if fault == "WRITE" else "job 1:")
                     in stderr,
                     ("worker failure", stderr),
                 )

@@ -76,7 +76,12 @@ InputArchive::InputArchive(const char* filename, const char* password,
     FileHandle& part=temporary;
 #endif
     part.open(parti.c_str(), RB);
-    if (!part) break;
+    if (!part) {
+      // A failed size probe must not be retried as a successful open with
+      // no extent. Another reader can release its descriptor in between.
+      if (i==1 || exists(parti)) ioerr(parti.c_str());
+      break;
+    }
 #if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
     if (&part==&fp) {
       // Decoder supplies its own 64 KiB buffer. Failure to change
@@ -89,9 +94,11 @@ InputArchive::InputArchive(const char* filename, const char* password,
       }
     }
 #endif
-    fseeko(part.get(), 0, SEEK_END);
+    if (fseeko(part.get(), 0, SEEK_END)) ioerr(parti.c_str());
+    const int64_t size=ftello(part.get());
+    if (size<0) ioerr(parti.c_str());
     const int64_t start=ends.empty() ? 0 : ends.back();
-    ends.push_back(start+ftello(part.get()));
+    ends.push_back(start+size);
     part.reset();
   }
 
@@ -104,7 +111,7 @@ InputArchive::InputArchive(const char* filename, const char* password,
   // Get encryption salt
   if (password) {
     key.password=password;
-    if (fread(key.salt.data(), 1, key.salt.size(), fp.get())!=key.salt.size())
+    if (readField(key.salt.data(), key.salt.size())!=int(key.salt.size()))
       error("cannot read salt");
     // Each reader owns its cipher and file position. Recheck all salt bytes
     // on every open, including a file replaced since the index was read.
@@ -127,13 +134,13 @@ InputArchive::InputArchive(const char* filename, const char* password,
 // If off_ is 0 then write salt_ to the first 32 bytes.
 
 OutputArchive::OutputArchive(const char* filename, const char* password,
-    const char* salt_, int64_t off_): off(off_), ptr(0) {
+    const char* salt_, int64_t off_, bool createOnly): off(off_), ptr(0) {
   assert(filename);
   if (!*filename) return;
 
   // Open existing file
   char salt[32]={0};
-  fp.open(filename, RBPLUS);
+  if (!createOnly) fp.open(filename, RBPLUS);
   if (isopen()) {
     if (off!=0) error("file exists and off > 0");
     if (password) {
@@ -145,8 +152,9 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
 
   // Create new file
   else {
-    fp.open(filename, WB);
+    fp.open(filename, WBEXCL);
     if (!isopen()) ioerr(filename);
+    if (createOnly) fp.lockForUpdate();
     if (password) {
       if (!salt_) error("salt not specified");
       memcpy(salt, salt_, 32);

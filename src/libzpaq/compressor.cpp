@@ -1,5 +1,6 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include "postprocessor.h"
 #include <span>
 #ifdef ZPAQ_JIT_A64
 #include "aarch64/options.hpp"
@@ -105,6 +106,7 @@ void Compressor::startBlock(const char* hcomp) {
   assert(state==INIT);
   MemoryReader m(hcomp);
   z.read(&m);
+  pz.clear();  // A compiled HCOMP carries no PCOMP from the previous block.
   pz.sha1=&sha1;
   assert(z.header.isize()>6);
   enc.out->put('z');
@@ -133,6 +135,8 @@ void Compressor::startBlock(const char* config, int* args, Writer* pcomp_cmd) {
 // Write a segment header
 void Compressor::startSegment(const char* filename, const char* comment) {
   assert(state==BLOCK1 || state==BLOCK2);
+  // endSegment leaves its result available through getChecksum until now.
+  if (sha1.usize()) sha1.result();
   enc.out->put(1);
   while (filename && *filename)
     enc.out->put(*filename++);
@@ -161,9 +165,18 @@ void Compressor::postProcess(const char* pcomp, int len) {
     }
     assert(len>=0);
   }
-  else if (len==0) {
-    len=toU16(pcomp);
-    pcomp+=2;
+  else {
+    if (len==0) {
+      len=toU16(pcomp);
+      pcomp+=2;
+    }
+    if (len<0 || len>65535) error("invalid PCOMP length");
+    pz.clear();
+    if (len) {
+      preparePostprocessor(pz, len, z.header[4], z.header[5]);
+      memcpy(&pz.header[pz.hbegin], pcomp, len);
+      pz.hend+=len;
+    }
   }
   if (len>0) {
     enc.compress(1);

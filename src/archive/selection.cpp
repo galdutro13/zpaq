@@ -5,6 +5,7 @@
 #include "platform/encoding.h"
 #include <algorithm>
 #include <memory>
+#include <string_view>
 
 namespace zpaq {
 
@@ -70,14 +71,31 @@ string append_path(string a, string b) {
   return a+"/"+b;
 }
 
+// Use the same component boundaries in both directions. A directory's
+// trailing slash belongs to the suffix, regardless of how the user wrote it.
+static bool replacePrefix(std::string_view name, std::string_view from,
+                          std::string_view to, string& result) {
+  while (from.ends_with('/')) from.remove_suffix(1);
+  if (name.size()<from.size() ||
+      (name.size()>from.size() && name[from.size()]!='/')) return false;
+  if (!std::equal(from.begin(), from.end(), name.begin(),
+                  [](char a, char b) { return tolowerW(a)==tolowerW(b); })) return false;
+  name.remove_prefix(from.size());
+  if (!name.empty() && (to.empty() || to.ends_with('/'))) name.remove_prefix(1);
+  result=to;
+  result.append(name);
+  return true;
+}
+
 // Rename name using tofiles[]
 string renamePath(const Options& options, string name) {
   if (options.files.empty() && !options.tofiles.empty())  // append prefix tofiles[0]
     name=append_path(options.tofiles[0], name);
   else {  // replace prefix files[i] with tofiles[i]
     for (unsigned i=0; i<options.files.size() && i<options.tofiles.size(); ++i) {
-      if (name.starts_with(options.files[i]))
-        return options.tofiles[i]+name.substr(options.files[i].size());
+      string mapped;
+      if (replacePrefix(name, options.files[i], options.tofiles[i], mapped))
+        return mapped;
     }
   }
   return name;
@@ -86,13 +104,30 @@ string renamePath(const Options& options, string name) {
 // Test whether filename and attributes are selected by files, -only, and -not
 // If rn then test renamed filename.
 bool isSelected(const Options& options, const char* filename, bool rn) {
-  const auto matches=[filename](const string& pattern) {
+  string external;
+  const auto matches=[&filename](const string& pattern) {
     return ispath(pattern.c_str(), filename);
   };
   if (!options.files.empty()) {
     bool matched=false;
-    for (size_t i=0; i<options.files.size() && !matched; ++i)
-      matched=matches(rn && i<options.tofiles.size() ? options.tofiles[i] : options.files[i]);
+    for (size_t i=0; i<options.files.size() && !matched; ++i) {
+      const bool mapped=rn && i<options.tofiles.size();
+      // A stripped directory has no internal prefix. An explicit include
+      // can still identify a removed child. Without that scope, adding a
+      // tree must not turn unrelated archive roots into deletions.
+      if (mapped && options.tofiles[i].empty() && *filename && *filename!='/' &&
+          (options.command=='l' || !options.onlyfiles.empty())) {
+        external=append_path(options.files[i], filename);
+        filename=external.c_str();
+        matched=true;
+        break;
+      }
+      matched=matches(mapped ? options.tofiles[i] : options.files[i]);
+      // -only and -not refer to the name before -to (add and list).
+      if (matched && mapped && (!options.onlyfiles.empty() || !options.notfiles.empty())
+          && replacePrefix(filename, options.tofiles[i], options.files[i], external))
+        filename=external.c_str();
+    }
     if (!matched) return false;
   }
   return (options.onlyfiles.empty() || std::ranges::any_of(options.onlyfiles, matches))
@@ -146,22 +181,26 @@ void scanDirectory(const Options& options, FileMap& external, string filename) {
       addfile(options, external, filename=="/" ? "/" : filename+"/", decimal_time(sb.st_mtime),
               0, 'u'+(int64_t(sb.st_mode)<<8));
       std::unique_ptr<DIR, decltype(&closedir)> dirp(opendir(filename.c_str()), closedir);
-      if (dirp) {
-        while (auto* dp=readdir(dirp.get())) {
-          if (strcmp(".", dp->d_name) && strcmp("..", dp->d_name)) {
-            string s=filename;
-            if (s!="/") s+="/";
-            s+=dp->d_name;
-            scanDirectory(options, external, s);
-          }
+      if (!dirp) ioerr(filename.c_str());
+      for (;;) {
+        errno=0;  // recursion may leave errno set even after success
+        auto* dp=readdir(dirp.get());
+        if (!dp) {
+          if (errno) ioerr(filename.c_str());
+          break;
+        }
+        if (strcmp(".", dp->d_name) && strcmp("..", dp->d_name)) {
+          string s=filename;
+          if (s!="/") s+="/";
+          s+=dp->d_name;
+          scanDirectory(options, external, s);
         }
       }
-      else
-        perror(filename.c_str());
     }
   }
-  else
+  else if (errno==ENOENT || errno==ENOTDIR)
     perror(filename.c_str());
+  else ioerr(filename.c_str());
 
 #else  // Windows: expand wildcards in filename
 
@@ -170,11 +209,13 @@ void scanDirectory(const Options& options, FileMap& external, string filename) {
   string t=filename;
   if (t.size()>0 && t[t.size()-1]=='/') t+="*";
   HANDLE h=FindFirstFile(utow(t.c_str()).c_str(), &ffd);
-  if (h==INVALID_HANDLE_VALUE
-      && GetLastError()!=ERROR_FILE_NOT_FOUND
-      && GetLastError()!=ERROR_PATH_NOT_FOUND)
-    printerr(t.c_str());
-  while (h!=INVALID_HANDLE_VALUE) {
+  if (h==INVALID_HANDLE_VALUE) {
+    if (GetLastError()!=ERROR_FILE_NOT_FOUND && GetLastError()!=ERROR_PATH_NOT_FOUND)
+      ioerr(t.c_str());
+    return;
+  }
+  std::unique_ptr<void, decltype(&FindClose)> search(h, FindClose);
+  for (;;) {
 
     // For each file, get name, date, size, attributes
     SYSTEMTIME st;
@@ -213,11 +254,10 @@ void scanDirectory(const Options& options, FileMap& external, string filename) {
       }
     }
     if (!FindNextFile(h, &ffd)) {
-      if (GetLastError()!=ERROR_NO_MORE_FILES) printerr(fn.c_str());
+      if (GetLastError()!=ERROR_NO_MORE_FILES) ioerr(fn.c_str());
       break;
     }
   }
-  FindClose(h);
 #endif
 }
 

@@ -20,7 +20,7 @@ if "ZPAQ_CLI_PROFILE" in os.environ:
     os.environ["LLVM_PROFILE_FILE"] = os.environ["ZPAQ_CLI_PROFILE"]
 suite = unittest.TestSuite()
 for group in args.groups:
-    if group not in ("contract", "characterization", "compatibility", "regression"):
+    if group not in ("contract", "characterization", "compatibility", "regression", "fixes"):
         parser.error(f"unknown test group {group}")
     tests = unittest.TestLoader().discover(str(HERE / group))
     if not tests.countTestCases():

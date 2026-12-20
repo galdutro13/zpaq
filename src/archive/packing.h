@@ -8,6 +8,7 @@ namespace zpaq {
 
 class CompressJob;
 class FragmentIndex;
+class OutputArchive;
 
 // The planning pass orders the candidates. Packing fills in fragment IDs
 // and records where each block starts, in queue order.
@@ -22,7 +23,7 @@ struct Update {
   int errors = 0;
 };
 
-void packStreams(const Options& options, Update& update, CompressJob& job);
+void packStreams(const Options& options, Update& update, OutputArchive& out);
 void packFragments(const Options& options, ArchiveState& state, Update& update,
                    FragmentIndex& htinv, CompressJob& job);
 

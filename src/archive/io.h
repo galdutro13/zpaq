@@ -42,6 +42,7 @@ public:
                const InputKey* prepared=nullptr);
 
   InputKey releaseKey() && { return std::move(key); }
+  const auto& salt() const noexcept { return key.salt; }
 
   // Read and return 1 byte or -1 (EOF)
   int get() override {
@@ -61,6 +62,18 @@ public:
     if (key.aes) key.aes->encrypt(obuf, nr, off);
     off+=nr;
     return nr;
+  }
+
+  // Fixed-size fields may span multiple parts. Keep read() free to
+  // return a partial buffer to streaming callers.
+  int readField(char* dst, int length) {
+    int used=0;
+    while (used<length) {
+      const int n=read(dst+used, length-used);
+      if (!n) break;
+      used+=n;
+    }
+    return used;
   }
 
   // Like fseeko()
@@ -83,13 +96,15 @@ public:
 
   // Open. If password then encrypt output.
   OutputArchive(const char* filename, const char* password=nullptr,
-                const char* salt_=nullptr, int64_t off_=0);
+                const char* salt_=nullptr, int64_t off_=0, bool createOnly=false);
 
   // Write pending output
   void flush() {
     assert(fp);
-    if (aes) aes->encrypt(buf, ptr, ftello(fp.get())+off);
-    fwrite(buf, 1, ptr, fp.get());
+    if (!ptr) return;
+    if (aes) aes->encrypt(buf, ptr, tell()-ptr+off);
+    if (fwrite(buf, 1, ptr, fp.get())!=ptr || writeFailed(fp.get()))
+      error("archive write failed");
     ptr=0;
   }
 
@@ -97,7 +112,8 @@ public:
   void seek(int64_t p, int whence) {
     if (fp) {
       flush();
-      fseeko(fp.get(), p, whence);
+      if (fseeko(fp.get(), p, whence) || writeFailed(fp.get()))
+        error("archive seek failed");
     }
     else if (whence==SEEK_SET) off=p;
     else off+=p;  // assume at end
@@ -105,8 +121,10 @@ public:
 
   // Return current file offset.
   int64_t tell() const {
-    if (fp) return ftello(fp.get())+ptr;
-    else return off;
+    if (!fp) return off;
+    const int64_t position=ftello(fp.get());
+    if (position<0) error("cannot determine archive position");
+    return position+ptr;
   }
 
   // Write one byte
@@ -141,7 +159,7 @@ public:
   void close() {
     if (fp) {
       flush();
-      fp.reset();
+      if (!fp.reset()) error("archive close failed");
     }
   }
 };

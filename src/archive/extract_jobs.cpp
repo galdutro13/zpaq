@@ -189,7 +189,11 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
             assert(job.lastdt->second.date);
             assert(job.lastdt->second.data
                    <int64_t(job.lastdt->second.ptr.size()));
-            job.outf.reset();
+            if (!job.outf.reset()) {
+              printerr(job.lastdt->first.c_str());
+              // At least the last buffered fragment was not committed.
+              --job.lastdt->second.data;
+            }
           }
           job.lastdt=job.state.entries.end();
         }
@@ -199,7 +203,7 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
           string filename=renamePath(job.options, p->first);
           assert(!job.outf);
           if (p->second.data==0) {
-            if (!job.options.dotest) makepath(filename);
+            if (!job.options.dotest && !makepath(filename)) break;
             if (job.options.summary<=0) {
               std::lock_guard<std::mutex> guard(job.mutex);
               print_progress(job.total_size, job.total_done, job.options.summary);
@@ -234,7 +238,7 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
 
         // Combine consecutive fragments into a single write
         assert(offset>=0);
-        ++p->second.data;
+        const unsigned begin=j;
         const unsigned first=ptr[j];
         uint64_t usize=job.state.fragments[first].usize;
         assert(usize<=0x7fffffff);
@@ -243,8 +247,6 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
                && ptr[j+1]<b.start+b.size
                && job.state.fragments[ptr[j+1]].usize>=0
                && usize+job.state.fragments[ptr[j+1]].usize<=0x7fffffff) {
-          ++p->second.data;
-          assert(p->second.data<=int64_t(ptr.size()));
           assert(job.state.fragments[ptr[j+1]].usize>=0);
           usize+=job.state.fragments[ptr[++j]].usize;
         }
@@ -268,10 +270,18 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
             // Consecutive output ranges need no seek (which flushes stdio).
             // A hole or unsuccessful write requires an explicit reposition.
             const bool positioned=position==offset || fseeko(job.outf.get(), offset, SEEK_SET)==0;
-            const size_t written=fwrite(out.c_str()+q, 1, usize, job.outf.get());
-            position=positioned && written==usize ? offset+int64_t(usize) : -1;
+            if (!positioned || fwrite(out.c_str()+q, 1, usize, job.outf.get())!=usize
+                || writeFailed(job.outf.get())) {
+              printerr(renamePath(job.options, p->first).c_str());
+              job.outf.reset();
+              job.lastdt=job.state.entries.end();
+              break;
+            }
+            position=offset+int64_t(usize);
           }
         }
+        p->second.data+=j-begin+1;
+        assert(p->second.data<=int64_t(ptr.size()));
         offset+=usize;
         {
           std::lock_guard<std::mutex> guard(job.mutex);
@@ -290,9 +300,10 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
             int64_t attr=p->second.attr;
             int64_t date=p->second.date;
             if ((p->second.attr&0x1ff)=='w'+256) attr=0;  // read-only?
-            if (p->second.data!=int64_t(p->second.ptr.size()))
-              date=attr=0;  // not last frag
-            close(fn.c_str(), date, attr, job.outf.release());
+            if (!close(fn.c_str(), date, attr, job.outf.release())) {
+              printerr(fn.c_str());
+              p->second.data-=j-begin+1;
+            }
           }
           job.lastdt=job.state.entries.end();
         }

@@ -6,6 +6,6 @@
 namespace zpaq {
 
 void parseArguments(Options& options, int argc, const char** argv);
-void usage(int threads, int64_t date);
+[[noreturn]] void usage(int threads, int64_t date);
 
 }  // namespace zpaq

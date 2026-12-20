@@ -84,21 +84,27 @@ class Interoperability(ArchiveCase):
                 streams.append(archive.read_bytes())
                 for j, reader in enumerate((REFERENCE, self.binary)):
                     destination = f"out-{method}-{i}-{j}"
-                    # A streaming listing assigns the command date to its entries.
+                    # 7.15 used the command date instead of the stored stream metadata.
                     report = self.call("l", name, "-s-1", "-until", DATE, binary=reader)
+                    legacy = reader == REFERENCE or self.historical
                     if method == "s0":
-                        self.assertIn(b"2020-01-02 23:59:59", report.stdout)
+                        self.assertIn(b"2020-01-02 23:59:59" if legacy else b"2020-01-01 00:00:00",
+                                      report.stdout)
                     listings.append((stable(report.stdout.decode()).replace(name, "arc"), stable(report.stderr.decode())))
                     extracted = self.call("x", name, "-to", destination, "-t1", "-until", DATE, binary=reader)
                     extractions.append((stable(extracted.stdout.decode()).replace(name, "arc").replace(destination, "out"),
                                         stable(extracted.stderr.decode())))
                     target = self.root / destination / "f"
                     self.assertEqual(target.read_bytes(), data)
-                    if method != "s0":
+                    if method != "s0" or not legacy:
                         self.assert_file(destination + "/f", data)
                 archive.unlink()
             self.assertEqual(streams[0], streams[1], method)
             for observations in (additions, listings, extractions):
+                if method == "s0" and observations is not additions:
+                    # Each reader must produce the same report for both writers.
+                    self.assertEqual(observations[:2], observations[2:])
+                    continue
                 for current in observations[1:]:
                     self.assertEqual(observations[0], current, method)
 

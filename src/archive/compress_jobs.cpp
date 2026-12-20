@@ -13,12 +13,28 @@ CompressJob::~CompressJob() {
   // On failure the producer may never enqueue the end markers. Join before
   // destroying any slot or the writer's size table, including partial startup.
   if (!workers.empty()) {
-    for (auto& slot : slots) {
-      slot.full.cancel();
-      slot.compressed.cancel();
-    }
+    cancel();
     workers.join();
   }
+}
+
+void CompressJob::cancel() {
+  for (auto& slot : slots) {
+    slot.full.cancel();
+    slot.compressed.cancel();
+  }
+}
+
+// Publish the first failure, then wake all waiters, including a producer
+// blocked on a full queue. The producer unwinds both output transactions.
+void CompressJob::fail(std::exception_ptr reason) {
+  {
+    std::lock_guard<std::mutex> guard(mutex);
+    if (failure) return;
+    failure=reason;
+  }
+  empty.cancel();
+  cancel();
 }
 
 // An empty method is an end marker. Each slot must receive its own marker.
@@ -39,7 +55,7 @@ void CompressJob::write(StringBuffer& s, const char* fn, const string& method,
 #endif
   }
   for (size_t k=method.empty()?slots.size():1; k>0; --k) {
-    empty.wait();
+    if (!empty.wait()) std::rethrow_exception(failure);
     std::lock_guard<std::mutex> guard(mutex);
     size_t i=0;
     for (; i<slots.size(); ++i) {
@@ -92,7 +108,10 @@ void CompressJob::compress(size_t index) {
       fflush(stdout);
       fprintf(stderr, "job %d: %s\n", int(index)+1, e.what());
     }
-    exit(1);
+    fail(std::make_exception_ptr(CompressionError{}));
+  }
+  catch (...) {
+    fail(std::current_exception());
   }
 }
 
@@ -132,10 +151,8 @@ void CompressJob::writeBlocks() {
       empty.signal();
     }
   }
-  catch (const std::exception& e) {
-    fflush(stdout);
-    fprintf(stderr, "zpaq exiting from writeThread: %s\n", e.what());
-    exit(1);
+  catch (...) {
+    fail(std::current_exception());
   }
 }
 

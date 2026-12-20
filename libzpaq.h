@@ -288,6 +288,7 @@ COMPRESSBLOCK
 CompressBlock() takes the same arguments as compress() except that
 the input is a StringBuffer instead of a Reader. The output is always
 a single block, regardless of the N1 (block size) argument in the method.
+The entire written buffer is compressed, including bytes already read.
 
   void compressBlock(StringBuffer* in, Writer* out, const char* method,
                      const char* filename=0, const char* comment=0,
@@ -1447,6 +1448,7 @@ private:
 // For (de)compressing to/from a string. Writing appends bytes
 // which can be later read.
 class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
+  friend void compressBlock(StringBuffer*, Writer*, const char*, const char*, const char*, bool);
   friend class Encoder;  // Inspect bounds before a non-throwing byte loop.
   friend class Compressor;
   friend class Decoder;
@@ -1455,7 +1457,7 @@ class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
   }
   unsigned char* p;  // allocated memory, not NUL terminated, may be NULL
   size_t al;         // number of bytes allocated, 0 iff p is NULL
-  size_t wpos;       // index of next byte to write, wpos <= al
+  size_t wpos;       // next write index; resize() may advance it beyond al
   size_t rpos;       // index of next byte to read, rpos < wpos or return EOF.
   size_t limit;      // max size, default = -1
   const size_t init; // initial size on first use after reset
@@ -1473,7 +1475,6 @@ class StringBuffer: public libzpaq::Reader, public libzpaq::Writer {
 
   // Enlarge al to make room to write at least n bytes.
   void lengthen(size_t n) {
-    assert(wpos<=al);
     if (wpos+n>limit || wpos+n<wpos) error("StringBuffer overflow");
     if (wpos+n<=al) return;
     size_t a=al;

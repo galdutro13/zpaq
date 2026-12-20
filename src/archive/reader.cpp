@@ -3,6 +3,8 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "platform/encoding.h"
+#include "platform/time.h"
+#include <charconv>
 #include "common/byte_order.h"
 #include <expected>
 #include <ranges>
@@ -11,6 +13,31 @@
 #include <utility>
 
 namespace zpaq {
+
+// Streaming comments are optional. compressBlock supplies the segment size,
+// and packStreams appends the UTC date and platform attributes on segment 1.
+struct StreamMetadata {
+  int size=-1;
+  int64_t date=-1;
+  int64_t attr=0;
+
+  explicit StreamMetadata(std::string_view comment) {
+    const char* end=comment.data()+comment.size();
+    int length;
+    const auto [p, ec]=std::from_chars(comment.data(), end, length);
+    if (ec!=std::errc{} || length<0 || (p!=end && *p!=' ')) return;
+    size=length;
+    if (p==end) return;
+    int64_t stamp;
+    const auto [q, de]=std::from_chars(p+1, end, stamp);
+    if (de!=std::errc{} || q-p!=15 || !validDate(stamp) || (q!=end && *q!=' ')) return;
+    date=stamp;
+    if (end-q<3 || (q[1]!='u' && q[1]!='w')) return;
+    uint32_t bits;
+    const auto [r, ae]=std::from_chars(q+2, end, bits);
+    if (ae==std::errc{} && r==end) attr=(int64_t(bits)<<8)+q[1];
+  }
+};
 
 // The caller validates a complete field or array before consuming it.
 // Journal fields need not be aligned to their integer width.
@@ -114,7 +141,15 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
     string name;
     if (options.all)
       name=append_path(itos(state.versions.size()-1, options.all), string(prefix.data(), len));
-    const bool selected=isSelected(options, options.all ? name.c_str() : prefix.data(), renamed);
+    const char* selectedName=options.all ? name.c_str() : prefix.data();
+#ifndef unix
+    if (prefix.substr(0, len).find('\xed')!=std::string_view::npos) {
+      if (!options.all) name.assign(prefix.data(), len);
+      normalizeWindowsName(name);
+      selectedName=name.c_str();
+    }
+#endif
+    const bool selected=isSelected(options, selectedName, renamed);
     if (entry.date) {
       ++fileCount;
       if (auto result=readMetadata(bytes, entry, selected, options.noattributes); !result) {
@@ -125,7 +160,7 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
     if (!selected) continue;
     // Construct at the final length. Growing an empty string can reserve
     // extra capacity for every path retained by the map.
-    if (!options.all) name=string(prefix.data(), len);
+    if (selectedName==prefix.data()) name=string(prefix.data(), len);
     // A renamed prefix can change key order. Only use an insertion hint
     // while the selected records in this block follow the same direction.
     if (order!=Order::unordered && last!=state.entries.end()) {
@@ -170,7 +205,7 @@ int64_t readArchive(const Options& options, ArchiveState& state,
   // Test password
   {
     char s[4]={0};
-    const int nr=in.read(s, 4);
+    const int nr=in.readField(s, 4);
     if (nr>0 && memcmp(s, "7kSt", 4) && (memcmp(s, "zPQ", 3) || s[3]<1))
       error("password incorrect");
     in.seek(-nr, SEEK_CUR);
@@ -209,6 +244,9 @@ int64_t readArchive(const Options& options, ArchiveState& state,
             for (unsigned i=0; i<filename.s.size(); ++i)
               if (filename.s[i]=='\\') filename.s[i]='/';
             lastfile=filename.s.c_str();
+#ifndef unix
+            normalizeWindowsName(lastfile);
+#endif
           }
           comment.s="";
           d.readComment(&comment);
@@ -333,13 +371,14 @@ int64_t readArchive(const Options& options, ArchiveState& state,
             d.readSegmentEnd(sha1result);
             skip=true;
             string fn=lastfile;
+            const StreamMetadata metadata(comment.s);
             if (options.all) fn=append_path(itos(state.versions.size()-1, options.all), fn);
             if (isSelected(options, fn.c_str(), renamed)) {
               FileEntry& dtr=state.entries[fn];
               if (filename.s.size()>0 || first) {
                 ++fileCount;
-                dtr.date=options.date;
-                dtr.attr=0;
+                dtr.date=metadata.date;
+                dtr.attr=options.noattributes ? 0 : metadata.attr;
                 dtr.ptr.resize(0);
                 ++state.versions.back().updates;
               }
@@ -349,7 +388,7 @@ int64_t readArchive(const Options& options, ArchiveState& state,
             if (segs==0 || state.blocks.size()==0)
               state.blocks.emplace_back(state.fragments.size(), block_offset);
             assert(state.blocks.size()>0);
-            state.fragments.emplace_back(sha1result+1, -1);
+            state.fragments.emplace_back(sha1result+1, metadata.size);
           }  // end else streaming
           ++segs;
           filename.s="";

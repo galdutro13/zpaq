@@ -13,14 +13,31 @@
 #include "archive/fragment_input.h"
 #endif
 #include <span>
+#include <optional>
 
 namespace zpaq {
 
+// A zero read may mean an I/O failure. Also reject a short input when the
+// platform reports no error flag (or a file changed during the scan).
+static bool completeInput(FP file, const FileMap::value_type& entry, int64_t bytes) {
+#ifdef unix
+  if (ferror(file)) {
+    printerr(entry.first.c_str());
+    return false;
+  }
+#endif
+  if (bytes==entry.second.size) return true;
+  printUTF8(entry.first.c_str(), stderr);
+  fprintf(stderr, ": size changed during backup\n");
+  return false;
+}
+
 // Append in streaming mode. Each file is a separate block. Large files
 // are split at the configured block size.
-void packStreams(const Options& options, Update& update, CompressJob& job) {
+void packStreams(const Options& options, Update& update, OutputArchive& out) {
   int64_t total_done=0;
   StringBuffer sb(update.blocksize+4096-128);
+  std::optional<CompressJob> job(std::in_place, options.threads, &out);
   for (unsigned fi=0; fi<update.candidates.size(); ++fi) {
     FileMap::iterator p=update.candidates[fi];
     print_progress(update.total_size, total_done, options.summary);
@@ -37,12 +54,29 @@ void packStreams(const Options& options, Update& update, CompressJob& job) {
       continue;
     }
     uint64_t i=0;
+    size_t submitted=0;
     const int BUFSIZE=4096;
     char buf[BUFSIZE];
     while (true) {
       int r=fread(buf, 1, BUFSIZE, in.get());
       sb.write(buf, r);
       i+=r;
+      if (!r && !completeInput(in.get(), *p, i)) {
+        ++update.errors;
+        sb.resize(0);
+        if (submitted) {
+          // Only this file owns the last submitted blocks. Drain the
+          // ordered queue before rewinding past them, then resume packing.
+          job->write(sb, nullptr, "");
+          job->join();
+          int64_t rewind=0;
+          for (size_t k=0; k<submitted; ++k)
+            rewind+=job->csize.at(job->csize.size()-1-k);
+          out.seek(-rewind, SEEK_CUR);
+          job.emplace(options.threads, &out);
+        }
+        break;
+      }
       if (r==0 || sb.size()+BUFSIZE>update.blocksize) {
         string filename="";
         string comment="";
@@ -56,13 +90,15 @@ void packStreams(const Options& options, Update& update, CompressJob& job) {
           }
         }
         total_done+=sb.size();
-        job.write(sb, filename.c_str(), options.method, comment.c_str());
+        job->write(sb, filename.c_str(), options.method, comment.c_str());
+        ++submitted;
         assert(sb.size()==0);
       }
       if (r==0) break;
     }
   }
-  job.write(sb, nullptr, "");  // signal end of input
+  job->write(sb, nullptr, "");  // signal end of input
+  job->join();
 }
 
 void packFragments(const Options& options, ArchiveState& state, Update& update,
@@ -111,7 +147,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
     }
 
     // Read fragments
-    int64_t fsize=0;  // file size after dedupe
+    int64_t fsize=0, bytesRead=0;  // unique bytes, total bytes
     for (unsigned fj=0; true; ++fj) {
       int64_t sz=0;  // fragment size;
       unsigned hits=0;  // correct prediction count
@@ -154,6 +190,14 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
         fragment=&fragbuf[0];
 #endif
         assert(sz<=update.maxFragment);
+        bytesRead+=sz;
+        if (eof && !completeInput(in.get(), *update.candidates[fi], bytesRead)) {
+          // Earlier fragments may be shared. Keep them available for
+          // deduplication, but publish no entry for this incomplete file.
+          update.candidates[fi]->second.date=0;
+          ++update.errors;
+          break;
+        }
         total_done+=sz;
 
         // Look for matching fragment
@@ -292,7 +336,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
       }
       if (eof) break;
     }  // end for each fragment fj
-    if (fi<update.candidates.size()) {
+    if (fi<update.candidates.size() && update.candidates[fi]->second.date) {
       update.dedupesize+=fsize;
       FileMap::iterator p=update.candidates[fi];
       print_progress(update.total_size, total_done, options.summary);

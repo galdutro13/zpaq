@@ -5,7 +5,7 @@
 
 namespace zpaq {
 
-int add(Options& options);
+int add(Options& options, bool existingHistory);
 int extract(const Options& options);
 int list(const Options& options);
 

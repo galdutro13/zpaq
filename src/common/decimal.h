@@ -11,7 +11,7 @@ namespace zpaq_detail {
 
 // Minimum decimal width for archive names and generated ZPAQL source.
 inline std::string decimal(std::int64_t value, int width) {
-  assert(value>=0 && width>=0);
+  assert(width>=0);
   if (value==0 && width==0) return {};
   if (value<0) {
     // Invalid custom methods can produce a negative context size. Keep

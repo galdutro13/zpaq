@@ -1,5 +1,6 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "libzpaq.h"
+#include "postprocessor.h"
 #include <algorithm>
 #include <cstdlib>
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_FORWARD)
@@ -606,11 +607,7 @@ int PostProcessor::write(int c) {
       if (c<0) error("Unexpected EOS");
       hsize+=c*256;  // high byte of psize
       if (hsize<1) error("Empty PCOMP");
-      z.header.resize(hsize+300);
-      z.cend=8;
-      z.hbegin=z.hend=z.cend+128;
-      z.header[4]=ph;
-      z.header[5]=pm;
+      preparePostprocessor(z, hsize, ph, pm);
       state=4;
       break;
     case 4:  // PROG psize[0..1] pcomp[0...]
@@ -618,9 +615,6 @@ int PostProcessor::write(int c) {
       assert(z.hend<z.header.isize());
       z.header[z.hend++]=c;  // one byte of pcomp
       if (z.hend-z.hbegin==hsize) {  // last byte of pcomp?
-        hsize=z.cend-2+z.hend-z.hbegin;
-        z.header[0]=hsize&255;  // header size with empty COMP
-        z.header[1]=hsize>>8;
         z.initp();
 #if defined(ZPAQ_JIT_A64) && !defined(ZPAQ_A64_IMMEDIATE_P)
         // A tiny index segment can be the only PCOMP in a whole archive.

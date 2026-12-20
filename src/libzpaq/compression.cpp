@@ -206,6 +206,9 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   std::string cs=itos(n);
   if (comment) cs=cs+" "+comment;
   co.startSegment(filename, cs.c_str());
+  // The comment, checksum and transforms all refer to the complete buffer.
+  // The direct reader must see the same bytes, even after a partial read.
+  in->rpos=0;
   encodeSegment(co, in, args);
 #ifdef DEBUG  // verify pre-post processing are inverses
   int64_t outsize;

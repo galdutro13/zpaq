@@ -7,6 +7,13 @@
 #include "archive/io.h"
 #include "archive/repack.h"
 #include "archive/extract_jobs.h"
+#include <exception>
+#include <filesystem>
+#include <set>
+#include <unordered_set>
+#ifdef __APPLE__
+#include "platform/mac_filename.h"
+#endif
 
 namespace zpaq {
 
@@ -15,9 +22,12 @@ struct OutputFile: public libzpaq::Writer {
   FP f;
   void put(int c) override {
     char ch=c;
-    if (f!=FPNULL) fwrite(&ch, 1, 1, f);
+    write(&ch, 1);
   }
-  void write(const char* buf, int n) override {if (f!=FPNULL) fwrite(buf, 1, n, f);}
+  void write(const char* buf, int n) override {
+    if (f!=FPNULL && (fwrite(buf, 1, n, f)!=size_t(n) || writeFailed(f)))
+      error("streaming write failed");
+  }
   OutputFile(FP out=FPNULL): f(out) {}
 };
 
@@ -41,6 +51,57 @@ struct Selection {
   bool streaming=false;
 };
 
+// A mutex serializes individual writes but cannot make two independent
+// fragment counters describe the same file. Resolve conflicts before even
+// applying metadata to an existing destination.
+static void checkOutputs(const Options& options, const FileMap& entries) {
+  namespace fs=std::filesystem;
+  std::unordered_set<fs::path::string_type> names;
+#ifdef unix
+  std::set<std::pair<dev_t, ino_t>> existing;
+#endif
+  fs::path lastParent, resolved;
+#ifdef __APPLE__
+  bool insensitive=false;
+#endif
+  for (const auto& [name, entry] : entries) {
+    if (!entry.date || name.empty() || name.ends_with('/')) continue;
+    const string fn=renamePath(options, name);
+#ifdef unix
+    const fs::path path(fn);
+    struct stat sb;
+    if (options.force && stat(fn.c_str(), &sb)==0 &&
+        !existing.emplace(sb.st_dev, sb.st_ino).second)
+      error("multiple files have the same extraction destination");
+#else
+    const fs::path path(utow(fn.c_str()));
+#endif
+    const auto parent=path.has_parent_path() ? path.parent_path() : fs::path(".");
+    if (parent!=lastParent) {
+      lastParent=parent;
+      std::error_code ec;
+      resolved=fs::weakly_canonical(fs::absolute(parent), ec);
+      if (ec) resolved=fs::absolute(parent).lexically_normal();
+#if defined(__APPLE__) && defined(_PC_CASE_SENSITIVE)
+      auto volume=resolved;
+      long sensitive;
+      while ((sensitive=pathconf(volume.c_str(), _PC_CASE_SENSITIVE))<0
+             && volume!=volume.root_path())
+        volume=volume.parent_path();
+      insensitive=sensitive==0;
+#endif
+    }
+    auto key=(resolved/path.filename()).native();
+#ifdef __APPLE__
+    normalizeDestination(key, insensitive);
+#elif !defined(unix)
+    CharLowerBuffW(key.data(), DWORD(key.size()));
+#endif
+    if (!names.insert(std::move(key)).second)
+      error("multiple files have the same extraction destination");
+  }
+}
+
 static Selection selectFiles(ExtractJob& job) {
   const Options& options=job.options;
   ArchiveState& state=job.state;
@@ -63,7 +124,8 @@ static Selection selectFiles(ExtractJob& job) {
         close(fn.c_str(), p->second.date, p->second.attr);
         ++skipped;
       }
-      else if (!options.repack && !options.dotest && !options.force && exists(fn)) {  // exists, skip
+      else if (!options.repack && !options.dotest && !options.force &&
+               (isdir ? directoryExists(fn) : exists(fn))) {
         if (options.summary<=0) {
           printf("? ");
           printUTF8(fn.c_str());
@@ -131,6 +193,19 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
   if (in.isopen()) {
     FileHandle outf;
     FileMap::iterator dtptr=state.entries.end();
+    auto finish=[&] {
+      if (outf && dtptr!=state.entries.end()) {
+        const string name=renamePath(options, dtptr->first);
+        FileEntry& entry=dtptr->second;
+        const bool complete=size_t(entry.data)==entry.ptr.size();
+        if (!close(name.c_str(), complete ? entry.date : 0,
+                   complete ? entry.attr : 0, outf.release())) {
+          printerr(name.c_str());
+          if (entry.data>0) --entry.data;
+        }
+      }
+      dtptr=state.entries.end();
+    };
     for (unsigned i=0; i<state.blocks.size(); ++i) {
       if (state.blocks[i].usize<0 && state.blocks[i].size>0) {
         Block& b=state.blocks[i];
@@ -150,12 +225,12 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
               for (k=0; k<b.files.size(); ++k) {  // find in entries
                 if (b.files[k]->second.ptr.size()>0
                     && b.files[k]->second.ptr[0]==b.start+j
-                    && b.files[k]->second.date>0
+                    && b.files[k]->second.date!=0
                     && b.files[k]->second.data==0)
                   break;
               }
+              finish();
               if (k<b.files.size()) {  // found new file
-                outf.reset();
                 string outname=renamePath(options, b.files[k]->first);
                 dtptr=b.files[k];
                 {
@@ -165,16 +240,11 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
                     printUTF8(outname.c_str());
                     printf("\n");
                   }
-                  if (!options.dotest) {
-                    makepath(outname);
+                  if (!options.dotest && makepath(outname)) {
                     outf.open(outname.c_str(), WB);
                     if (!outf) printerr(outname.c_str());
                   }
                 }
-              }
-              else {  // end of file
-                outf.reset();
-                dtptr=state.entries.end();
               }
             }
 
@@ -195,17 +265,20 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
             else if (sha1result[0]!=0)
               error("unknown checksum type");
             ++b.extracted;
-            if (dtptr!=state.entries.end()) ++dtptr->second.data;
+            if (dtptr!=state.entries.end() && (options.dotest || outf))
+              ++dtptr->second.data;
             filename.s="";
             ++segments;
           }
         }
         catch(const std::exception& e) {
+          finish();
           std::lock_guard<std::mutex> guard(job.mutex);
           printf("Skipping block: %s\n", e.what());
         }
       }
     }
+    finish();
   }
   if (segments>0) printf("%u streaming segments extracted\n", segments);
 }
@@ -216,19 +289,26 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
 int extract(const Options& options) {
   ArchiveState state;
 
-  // Encrypt or decrypt whole archive
-  if (options.repack && options.all) return copyArchive(options);
+  if (options.index) checkDestination(options.archive, options.index);
+  if (options.repack) checkDestination(options.archive, options.repack);
+  // Verification always uses the decompressor, even with an output option.
+  if (!options.dotest && options.repack && options.all) return copyArchive(options);
 
   // Read archive
   InputKey key;
-  const int64_t sz=readArchive(options, state, options.archive.c_str(), nullptr, &key);
+  int readErrors=0;
+  const int64_t sz=readArchive(options, state, options.archive.c_str(), &readErrors, &key);
   if (sz<1) error("archive not found");
+  if (state.indexOnly()) error("index does not contain the archived data");
   validateBlocks(state.blocks, state.fragments.size());
-  if (options.index) return createIndex(options, state, sz);
+  if (!options.dotest && readErrors && (options.index || options.repack))
+    error("cannot create output from an incomplete index");
+  if (!options.dotest && options.index) return createIndex(options, state, sz);
 
   ExtractJob job(options, state);
+  if (!options.repack && !options.dotest) checkOutputs(options, state.entries);
   const Selection selected=selectFiles(job);
-  if (options.repack) return repackSelected(options, state, sz);
+  if (!options.dotest && options.repack) return repackSelected(options, state, sz);
 
   // Decompress archive in parallel
   printf("Extracting %1.6f MB in %d files -threads %d\n",
@@ -237,15 +317,25 @@ int extract(const Options& options) {
   // one share of the indexed work instead of opening an idle extra reader.
   const bool useCaller=!selected.streaming && selected.readers>0;
   const int background=useCaller ? selected.readers-1 : selected.readers;
+  std::exception_ptr workerError;
   ThreadGroup workers(background);
   for (int i=0; i<background; ++i)
-    workers.start([&job, &key] { decompressThread(job, key); });
+    workers.start([&job, &key, &workerError] {
+      try {
+        decompressThread(job, key);
+      }
+      catch (...) {
+        std::lock_guard<std::mutex> guard(job.mutex);
+        if (!workerError) workerError=std::current_exception();
+      }
+    });
   if (selected.streaming) {
     InputArchive in(options.archive.c_str(), options.password, &key);
     extractStreams(job, in);
   }
   else if (useCaller) decompressThread(job, key);
   workers.join();
+  if (workerError) std::rethrow_exception(workerError);
 
   // A worker that ran out of memory may have returned the last block
   // after its peers exited. Use any unstarted readers for bounded retries.
@@ -254,13 +344,16 @@ int extract(const Options& options) {
     decompressThread(job, key);
 
   // Create empty directories and set file dates and attributes
+  bool directoryError=false;
   if (!options.dotest) {
     for (FileMap::reverse_iterator p=state.entries.rbegin(); p!=state.entries.rend(); ++p) {
       if (p->second.data>=0 && p->second.date && p->first!="") {
         string s=renamePath(options, p->first);
-        if (p->first[p->first.size()-1]=='/')
-          makepath(s, p->second.date, p->second.attr);
-        else if ((p->second.attr&0x1ff)=='w'+256)  // read-only?
+        if (p->first[p->first.size()-1]=='/') {
+          if (!makepath(s, p->second.date, p->second.attr)) directoryError=true;
+        }
+        else if (size_t(p->second.data)==p->second.ptr.size() &&
+                 (p->second.attr&0x1ff)=='w'+256)  // read-only?
           close(s.c_str(), 0, p->second.attr);
       }
     }
@@ -293,7 +386,7 @@ int extract(const Options& options) {
         extracted-errors, extracted, errors, job.maxMemory/1000000,
         options.threads);
   }
-  return errors>0;
+  return errors>0 || readErrors>0 || directoryError;
 }
 
 }  // namespace zpaq

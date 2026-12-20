@@ -26,6 +26,7 @@ struct Options {
   PasswordHash password_string{};   // hash of -key argument
   const char* password = nullptr;
   string method;                    // default "1" for add
+  int blockExponent = 4;            // block size in MiB is 2^blockExponent
   bool noattributes = false;
   vector<string> notfiles;          // list of prefixes to exclude
   string nottype;                   // -not =...

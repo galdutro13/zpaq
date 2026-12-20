@@ -4,8 +4,26 @@
 #include "archive/selection.h"
 #include "archive/journal.h"
 #include "platform/encoding.h"
+#include <filesystem>
 
 namespace zpaq {
+
+// Check identity before unlinking an existing destination, including aliases
+// and later parts that have not yet been reopened for copying.
+void checkDestination(const string& archive, const char* destination) {
+  if (!exists(destination)) return;
+  const string zero=subpart(archive, 0);
+  for (int i=1; ; ++i) {
+    const string part=subpart(archive, i);
+    if ((i>1 && part==zero) || !exists(part)) break;
+#ifdef unix
+    const bool same=std::filesystem::equivalent(part, destination);
+#else
+    const bool same=std::filesystem::equivalent(utow(part.c_str()), utow(destination));
+#endif
+    if (same) error("output is an input archive part");
+  }
+}
 
 // Copy at most n bytes from in to out (default all). Return how many copied.
 static int64_t copy(libzpaq::Reader& in, libzpaq::Writer& out, uint64_t n=~0ull) {
@@ -24,9 +42,6 @@ static int64_t copy(libzpaq::Reader& in, libzpaq::Writer& out, uint64_t n=~0ull)
 }
 
 int copyArchive(const Options& options) {
-  if (options.files.size()>0 || options.tofiles.size()>0 || options.onlyfiles.size()>0
-      || options.noattributes || options.version!=DEFAULT_VERSION || options.method!="")
-    error("-repack -all does not allow partial copy");
   InputArchive in(options.archive.c_str(), options.password);
   if (options.force) delete_file(options.repack);
   if (exists(options.repack)) error("output file exists");
@@ -52,15 +67,12 @@ int createIndex(const Options& options, const ArchiveState& state, int64_t sz) {
   if (exists(options.index)) error("index file exists");
 
   // Get salt
-  char salt[32];
+  InputArchive in(options.archive.c_str(), options.password);
+  auto salt=in.salt();
   if (state.versions[1].offset==32) {  // encrypted?
-    FileHandle fp(subpart(options.archive, 1).c_str(), RB);
-    if (!fp) error("cannot read part 1");
-    if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt");
     salt[0]^='7'^'z';  // for index
   }
-  InputArchive in(options.archive.c_str(), options.password);
-  OutputArchive out(options.index, options.password, salt, 0);
+  OutputArchive out(options.index, options.password, salt.data(), 0);
   for (unsigned i=1; i<state.versions.size(); ++i) {
     if (in.tell()!=state.versions[i].offset) error("I'm lost");
 
@@ -68,7 +80,7 @@ int createIndex(const Options& options, const ArchiveState& state, int64_t sz) {
     static char hdr[256]={0};  // Read C block
     int hsize=state.versions[i].data_offset-state.versions[i].offset;
     if (hsize<70 || hsize>255) error("bad C block size");
-    if (in.read(hdr, hsize)!=hsize) error("EOF in header");
+    if (in.readField(hdr, hsize)!=hsize) error("EOF in header");
     if (hdr[hsize-36]!=9  // size of uncompressed block low byte
         || (hdr[hsize-22]&255)!=253  // start of SHA1 marker
         || (hdr[hsize-1]&255)!=255) {  // end of block marker

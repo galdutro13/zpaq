@@ -17,6 +17,7 @@ CAPTURE = os.environ["ZPAQ_CAPTURE"] == "1"
 
 class ArchiveCase(unittest.TestCase):
     binary = Path(os.environ["ZPAQ_TEST_BINARY"])
+    historical = CAPTURE or binary == REFERENCE or os.getenv("ZPAQ_HISTORICAL") == "1"
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="zpaq-test-")
@@ -39,6 +40,11 @@ class ArchiveCase(unittest.TestCase):
         result = self.call(*argv, code=code)
         record = dict(revision=REVISION, args=list(argv), exit=result.returncode,
                       stdout=stable(result.stdout.decode()), stderr=stable(result.stderr.decode()))
+        if name in ("help", "unknown") and "Advanced options:\n" in record["stdout"]:
+            # DEBUG adds the advanced methods after the common usage text.
+            record["stdout"], advanced = record["stdout"].split("Advanced options:\n")
+            self.assertIn("-fragment N", advanced)
+            self.assertIn("MIX2 last 2 models", advanced)
         path = FIXTURES / (name + ".json")
         if CAPTURE:
             with path.open("x") as out:

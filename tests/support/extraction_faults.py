@@ -6,15 +6,14 @@ import subprocess
 import tempfile
 
 from fragments import fragments
-from normalization import STAMP, stable, stamp
+from normalization import STAMP, stamp
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def build(directory, tree=ROOT):
     source = (tree / "src/archive/extract_jobs.cpp").read_text()
-    # Force a short first write. Optionally fail the next reposition as
-    # well. All subsequent ranges must still land at the original offsets.
+    # Exercise a short write and a failed seek independently.
     write = "fwrite(out.c_str()+q, 1, usize, job.outf.get())"
     seek = "fseeko(job.outf.get(), offset, SEEK_SET)"
     if source.count(write) != 1 or source.count(seek) != 1:
@@ -24,6 +23,7 @@ def build(directory, tree=ROOT):
     source = source.replace(seek, """(offset==64 && std::getenv("ZPAQ_TEST_BAD_SEEK")
               ? -1 : """ + seek + ")")
     if tree == ROOT:
+        source = source.replace("position==offset ||", '(position==offset && !std::getenv("ZPAQ_TEST_BAD_SEEK")) ||')
         source = inject_allocation_failures(source)
     directory.mkdir()
     worker = directory / "extract_jobs.cpp"
@@ -55,8 +55,10 @@ def inject_allocation_failures(source):
     return source
 
 
-def check_output(root, program, payload, bad_seek):
-    env = dict(os.environ, LC_ALL="C", TZ="UTC", ZPAQ_TEST_FAILURES="0", ZPAQ_TEST_SHORT="1")
+def check_output(root, program, payload, bad_seek, historical=False):
+    env = dict(os.environ, LC_ALL="C", TZ="UTC", ZPAQ_TEST_FAILURES="0")
+    if historical or not bad_seek:
+        env["ZPAQ_TEST_SHORT"] = "1"
     if bad_seek:
         env["ZPAQ_TEST_BAD_SEEK"] = "1"
     result = subprocess.run([program, "x", "test", "-only", "reverse", "-to", "io", "-t1"],
@@ -67,12 +69,15 @@ def check_output(root, program, payload, bad_seek):
     if bad_seek:
         expected[1:65] = payload[64:128]
         expected[65:128] = bytes(63)
-    if result.returncode or target.read_bytes() != expected or target.stat().st_mtime != STAMP:
+    if historical:
+        ok = not result.returncode and target.read_bytes() == expected and target.stat().st_mtime == STAMP
+    else:
+        ok = (result.returncode == 1 and target.stat().st_mtime != STAMP and
+              target.read_bytes() == payload[:64 if bad_seek else 1] and "Failed" in result.stderr)
+    if not ok:
         raise ValueError(("write failure", bad_seek, result))
-    mode = target.stat().st_mode
     target.unlink()
     target.parent.rmdir()
-    return stable(result.stdout), stable(result.stderr), mode
 
 
 def check(reference):
@@ -109,10 +114,10 @@ def check(reference):
                 raise ValueError(f"wrong data or metadata: {name}")
             print(f"{threads} requested, {failures} failed, table refused={refuse}: OK")
         for bad_seek in (False, True):
-            actual = check_output(root, program, payload, bad_seek)
-            if original and check_output(root, original, payload, bad_seek) != actual:
-                raise ValueError(f"changed diagnostics or mode, bad seek={bad_seek}")
-            print(f"short write, bad seek={bad_seek}, compared to reference={bool(original)}: OK")
+            check_output(root, program, payload, bad_seek)
+            if original:
+                check_output(root, original, payload, bad_seek, historical=True)
+            print(f"{'failed seek' if bad_seek else 'short write'}: OK")
 
 
 if __name__ == "__main__":

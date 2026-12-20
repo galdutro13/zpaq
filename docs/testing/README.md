@@ -16,6 +16,7 @@ O [relatório de migração para C++23](cpp23/README.md) compara a candidata com
 | `make check` | Executa as suítes funcionais, os contratos e a compatibilidade. A primeira comparação reconstrói a referência usando o Git local |
 | `make check-characterization` | Seis testes de fluxos completos e referências estáveis |
 | `make check-regression` | 22 testes de regressões históricas, falhas, índices, limites, concorrência e uso de recursos |
+| `make check-fixes` | [Correções funcionais](correcoes-funcionais.md) com testes de histórico, restauração, seleção, escrita, concorrência, opções e compilação |
 | `make check-contract` | Cinco testes da CLI e dois executáveis C++ de contrato, um consumidor público e outro de interfaces internas |
 | `make check-api` | Confere a rejeição de C++20 pelo cabeçalho atual e executa o consumidor C++23 com o cabeçalho de `9ab539f` ligado à nova biblioteca |
 | `make check-compat` | Seis testes diferenciais, incluindo listagens completas, leitura cruzada, limites de fragmentação, renomeação fora de ordem e atualização alternada |
