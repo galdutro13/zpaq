@@ -22,11 +22,11 @@ void appendEntry(StringBuffer& is, const string& filename, const FileEntry& entr
   puti<8>(is, entry.date);
   is.write(filename.c_str(), strlen(filename.c_str()));
   is.put(0);
-  if ((entry.attr&255)=='u') {  // unix attributes
+  if ((entry.attr&255)=='u') {  // POSIX mode
     puti<4>(is, 3);
     puti<3>(is, entry.attr);
   }
-  else if ((entry.attr&255)=='w') {  // windows attributes
+  else if ((entry.attr&255)=='w') {  // Preserve the five-byte field when repacking legacy entries.
     puti<4>(is, 5);
     puti<5>(is, entry.attr);
   }

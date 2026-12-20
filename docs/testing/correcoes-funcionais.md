@@ -1,6 +1,6 @@
 # Correções funcionais do ZPAQ
 
-Esta matriz acompanha os 37 defeitos iniciais e as três hipóteses da revisão de `a755a3e`. Os [resultados históricos da versão 7.15](../behavior/README.md) continuam disponíveis para comparação. A suíte mantém a comparação dos bytes produzidos para entradas válidas e explicita as mudanças de comportamento nos testes que também executam a referência.
+Esta matriz acompanha os defeitos e os casos de compatibilidade da revisão de `a755a3e`. Os [resultados históricos da versão 7.15](../behavior/README.md) continuam disponíveis para comparação. A suíte mantém a comparação dos bytes produzidos para entradas válidas e explicita as mudanças de comportamento nos testes que também executam a referência.
 
 ## Integridade e recuperação
 
@@ -40,13 +40,13 @@ Esta matriz acompanha os 37 defeitos iniciais e as três hipóteses da revisão 
 | P3 | F36 | Um método personalizado inválido produz o diagnóstico do compilador também em DEBUG. | [Diagnóstico do método](../../tests/contract/test_cli.py) |
 | P3 | F37 | A largura de `-all` é mínima. Versões com mais dígitos conservam o resumo da raiz. | [Listagem de versões](../../tests/fixes/test_options.py) |
 
-## Investigação complementar de H1, H2 e H3
+## Nomes, substituição e permissões
 
-- **H1 · P2 · Confirmada.** A conversão anterior de `a😀.txt` produzia `a.txt` na leitura e seis bytes para o emoji na escrita. O [conversor](../../src/platform/utf16.h) agora reúne [pares UTF-16](https://learn.microsoft.com/en-us/windows/win32/intl/surrogates-and-supplementary-characters) em quatro bytes UTF-8. O Windows reconhece também pares gravados como duas sequências de três bytes, inclusive ao filtrar e atualizar entradas antigas. Os argumentos de senha mantêm os bytes usados pelo ZPAQ 7.15 no Windows.
-- **H2 · P2 · Confirmada.** A abertura inicial com `OPEN_ALWAYS` preservava o comprimento anterior. Para uma saída de três bytes sobre dez, restavam sete bytes. Os modos [WB e WBPLUS](../../src/platform/filesystem.cpp) usam `CREATE_ALWAYS` conforme o [contrato de CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew). Reabrir para gravar outros blocos preserva o conteúdo. A criação exclusiva continua recusando arquivos existentes.
-- **H3 · P3 · Descartada como defeito.** Pelo [manual de add](../../zpaq.pod#L76), a comparação considera permissões quando já estavam salvas. Após `-noattributes`, alterar só o modo de 0600 para 0700 preserva o arquivo de backup byte a byte, inclusive com `-force`. Alterar a data grava 0700 e reutiliza o fragmento. Alterações posteriores apenas no modo passam a criar versões. A referência 7.15 e a versão atual passaram pelo mesmo [teste de transição](../../tests/fixes/test_updates.py).
+Os [testes da CLI](../../tests/fixes/test_platform.py) verificam nomes com caracteres Unicode suplementares e a substituição de saídas maiores por arquivos curtos, vazios ou com regiões de zeros. Os métodos `00` e `s0` devem preservar conteúdo, tamanho e data. No índice, a seleção diferencia maiúsculas de minúsculas e trata dois-pontos e barra invertida como parte do nome.
 
-Os [contratos C++](../../tests/contract/archive.cpp) verificam o conversor com unidades de 16 bits e os modos locais de abertura. Os [testes de CLI](../../tests/fixes/test_platform.py) verificam nomes, seleção, cardinalidade, conteúdo, tamanho e data com os métodos `00` e `s0`. O ensaio local em macOS usou um adaptador de `CreateFileW` para observar o efeito das opções do Windows. A execução nativa no Windows com NTFS continua pendente. Para repetir os testes de CLI nesse ambiente, defina `ZPAQ_TEST_BINARY` com o caminho absoluto do executável, `ZPAQ_CAPTURE=0` e `PYTHONPATH=tests`, e execute `python -m unittest discover -s tests/fixes -p test_platform.py -v`.
+Os [contratos C++](../../tests/contract/archive.cpp) verificam a criação exclusiva, a truncagem na primeira escrita e a reabertura sem perda de blocos. Um registro legado com cinco bytes de atributos deve sobreviver à leitura e ao reempacotamento sem alteração.
+
+Pelo [manual de add](../../zpaq.pod), a comparação considera permissões quando já estavam salvas. Após `-noattributes`, alterar só o modo de 0600 para 0700 preserva o arquivo de backup byte a byte, inclusive com `-force`. Alterar a data grava 0700 e reutiliza o fragmento. Alterações posteriores apenas no modo passam a criar versões. A referência 7.15 e a versão atual passaram pelo mesmo [teste de transição](../../tests/fixes/test_updates.py).
 
 ## Reprodução local
 

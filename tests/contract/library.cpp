@@ -893,7 +893,12 @@ void language() {
       {"endif", "unmatched IF or DO"}, {"while", "unmatched IF or DO"}};
   for (const auto& test: invalid)
     expectError([&] { execute(test[0], 0); }, test[1]);
+#ifdef NOJIT
   expectError([] { execute("error", 0); }, "ZPAQL execution error");
+#else
+  // The x86 JIT reports the opcode error directly from its return code.
+  expectError([] { execute("error", 0); }, "Bad ZPAQL opcode");
+#endif
   for (const string& bad: {string("zPQ\3\1"), string("zPQ\2\2")}) {
     Input invalid(bad);
     Output out;

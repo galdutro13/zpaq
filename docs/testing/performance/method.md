@@ -12,7 +12,7 @@ Aceitamos um aumento confirmado de tempo somente quando a pior mediana é de at�
 
 ## Condições
 
-- Os executáveis de produção usam Apple Clang, libc++, C++23, `-O3 -march=native -Dunix -DNOJIT -pthread` e `make -j4`. Usamos o mesmo Mac ARM64 e a mesma fonte de energia em cada comparação. Os metadados guardam os identificadores dos binários, versões, carga, ambiente e hashes dos roteiros. Nas últimas etapas, `SOURCE_DATE_EPOCH` mantém `__DATE__` no mesmo dia das primeiras compilações, inclusive após a meia-noite UTC.
+- Os executáveis de produção usam Apple Clang, libc++, C++23, `-O3 -march=native -DNOJIT -pthread` e `make -j4`. Usamos o mesmo Mac ARM64 e a mesma fonte de energia em cada comparação. Os metadados guardam os identificadores dos binários, versões, carga, ambiente e hashes dos roteiros. Nas últimas etapas, `SOURCE_DATE_EPOCH` mantém `__DATE__` no mesmo dia das primeiras compilações, inclusive após a meia-noite UTC.
 - Fixamos `LC_ALL=C`, `TZ=UTC`, semente 715, conteúdo, nomes, datas de entrada e opções. Os trabalhos de compilação, contagem, cobertura e sanitização rodam separados das medições. A carga do sistema pode variar. Uma mudança de alimentação invalida a comparação afetada.
 - `wait4` no macOS fornece CPU do usuário e do sistema e pico de memória residente em bytes. O relatório soma os tempos de CPU e converte o pico para MiB. A vazão usa o tamanho lógico dos dados. Os números de RSS incluem o processo inteiro, bibliotecas, buffers e pilhas.
 - O teste rejeita processos com erro, tempo inválido, pares incompletos ou fora de ordem, hashes incompatíveis e mudanças de ambiente dentro da comparação. As saídas determinísticas da compactação devem coincidir byte a byte. A extração cifrada usa uma única entrada por campanha com salt real. Novas campanhas produzem novos salts. A compatibilidade nos dois sentidos é coberta pelos testes de integração.
@@ -115,7 +115,7 @@ Para auditar os dados guardados, execute `python3 tests/benchmarks/verify_perfor
 Em macOS ARM64, o caminho normal exige que o sistema confirme a disponibilidade das instruções. Para comparar com o código portável, use uma árvore de objetos separada e force a opção `ZPAQ_PORTABLE`. O consumidor independente gera as saídas de SHA-1 e AES-CTR antes da operação inversa. O arquivo esperado tem 249.595 bytes e SHA-256 `b1298ae8e5b589b0c5c7710d144d9caff96cf9e7bab7d42ee9c4125d829e7650`.
 
 ```bash
-clang++ -I"$run/base" -Dunix -DNOJIT -O3 -march=native -std=c++23 \
+clang++ -I"$run/base" -DNOJIT -O3 -march=native -std=c++23 \
   tests/contract/library.cpp "$run/base/libzpaq.a" -o "$run/base-contract"
 "$run/base-contract" --crypto-trace > "$run/original.bin"
 make -j4 CXX=clang++ CPPFLAGS=-DZPAQ_PORTABLE BUILD="$run/portable" \

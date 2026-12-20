@@ -41,8 +41,7 @@ that conform to I<The ZPAQ Open Standard Format for Highly Compressed Data>
 (see I<AVAILABILITY>). The format supports encrypted, deduplicated, and
 compressed single or multi-part archives with rollback capability.
 It supports archives as large as 1000 times available memory or up to
-250 TB and 4 billion files, interoperable between Windows
-and Unix/Linux/OS X.
+250 TB and 4 billion files on Unix-like systems.
 
 =head1 COMMANDS
 
@@ -67,19 +66,16 @@ C<arc02.zpaq>, etc. up to the last existing part.
 Append changes in I<files> to I<archive>, or create I<archive> if it does not
 exist. I<files> is a list of file and directory names separated by spaces. If a
 name is a directory, then it recursively includes all
-files and subdirectories within. In Windows, I<files> may contain
-wildcards C<*> and C<?> in the last component of the path (after the last slash).
-C<*> matches any string and C<?> matches any character. In Unix/Linux, wildcards
-are expanded by the shell, which has the same effect.
+files and subdirectories within. The shell expands unquoted wildcards
+in I<files> before C<add> runs. Quote patterns passed to C<-only> and
+C<-not> so that zpaq can match them against the full paths.
 
 A change is an addition, update, or deletion of any file or directory in
 I<files> or any of its subdirectories to any depth. A file or directory is
-considered changed if its size or last-modified date (with 1 second resolution),
-or Windows attributes or Unix/Linux permissions (if saved)
-differ between the internal
-and external versions. File contents are not compared. If the attributes
-but not the date has changed, then the attributes are updated in the
-archive with the assumption that the file contents have not changed.
+considered changed if its size, last-modified date (with 1 second
+resolution), or previously saved permissions differ from those on disk.
+By default, zpaq does not compare file contents. If only the permissions
+change, zpaq updates them and reuses the stored contents.
 
 Files are added by splitting them into fragments along content-dependent
 boundaries, computing their SHA-1 hashes, and comparing with hashes already
@@ -91,12 +87,11 @@ to the archive.
 For each added or updated file or directory, the following information is saved
 in the archive: the compressed contents, fragment hashes, the file or directory
 name as it appears in I<files> plus any trailing path, the last-modified
-date with 1 second resolution, and the Unix/Linux permissions or Windows
-attributes. Other metadata such as owner, group, ACLs,
+date with 1 second resolution, and the POSIX permissions unless
+C<-noattributes> is used. Other metadata such as owner, group, ACLs,
 last access time, etc. are not saved. Symbolic links are not saved or followed.
 Hard links are followed as if they were ordinary files. Special file types
 such as devices, named pipes, and named sockets are not saved.
-The 64 bit Windows version will save alternate data streams.
 
 If any file cannot be read (e.g. permission denied), then it is skipped and
 a warning is reported. However, other files are still added and the update
@@ -132,8 +127,8 @@ compression is shown.
 
 Extract I<files> (including the contents of directories), or extract
 the whole archive contents if I<files> is omitted.
-The file names, last-modified date,
-and permissions or attributes are restored as saved in the archive.
+The file names, last-modified dates and saved POSIX permissions
+are restored unless the corresponding options override them.
 If there are multiple versions of a file stored, then only the latest
 version is extracted. If a stored file has been marked as deleted,
 then it is not extracted.
@@ -163,7 +158,7 @@ List the archive contents. With I<files>, list only the specified
 files and directories and compare them with the same files on disk.
 For each file or directory, show the comparison result,
 last modified date, uncompressed size,
-Windows attributes or Unix/Linux permissions,
+saved permissions,
 and the saved name. If the internal and external
 versions of the file differ, then show both.
 
@@ -177,16 +172,10 @@ with the stored hashes. In either
 case, replacing C<list> with C<add> will show exactly what changes
 would be made to the archive.
 
-In Unix/Linux, permissions are listed as a file type C<d> for directory
-or blank for a regular file, followed by a 4 digit octal number as
-per C<chmod(1)>. In Windows, attributes are listed from the set
-C<RHS DAdFTprCoIEivs> where the character is present if
-the corresponding bit 0..17 is set as returned by GetFileAttributes().
-The meanings are as follows: C<R>ead-only, C<H>idden,
-C<S>ystem, unused (blank), C<D>irectory, C<A>rchive, C<d>evice,
-normal C<F>ile, C<T>emporary, sC<p>arse file, C<r>eparse point,
-C<C>ompressed, C<o>ffline, not content C<I>indexed, C<E>ncrypted,
-C<i>ntegrity stream, C<v>irtual, no C<s>crub data.
+The permissions column shows C<d> for a directory or a blank for a
+regular file, followed by four octal digits as in C<chmod(1)>.
+Legacy attribute flags in older archives are displayed as letters.
+They are preserved on repack and do not set POSIX permissions.
 
 I<archive> may be "", which is equivalent to comparing with an empty
 archive.
@@ -202,16 +191,15 @@ archive.
 With C<list>, list all saved versions and not just the latest version,
 including versions where the file is marked as deleted. Each version
 is shown in a separate numbered directory beginning with C<0001/>.
-Absolute paths are first converted to relative paths. In Windows, the C<:>
-on the drive letter is removed. For example, C<foo> and C</foo> are
-shown as C<0001/foo>. C<C:/foo> and C<C:foo> are shown as C<0001/C/foo>.
+Absolute paths become relative to the version directory. For example,
+C<foo> and C</foo> are both shown as C<0001/foo>.
 
 The date shown on the root directory of each version is the date of the
 update. The root directory listing also shows the number of updates
-and deletions in that version and the compressed size. 
+and deletions in that version and the compressed size.
 
 When a file is deleted, it is shown with the dates and attributes
-blank with size 0. 
+blank with size 0.
 
 With C<extract>, extract the files in each version as shown with C<list -all>.
 
@@ -233,7 +221,7 @@ on comparing the computed and stored SHA-1 hashes
 
 With C<extract>, overwrite existing output files. If the
 contents differ (tested by comparing SHA-1 hashes), then the file is
-decompressed and extracted. If the dates or attributes/permissions
+decompressed and extracted. If the dates or saved permissions
 differ, then they are set to match those stored in the archive.
 
 With C<list> I<files>, compare files by computing SHA-1 fragment hashes
@@ -306,7 +294,7 @@ strengthened using Scrypt(SHA-256(password), salt, N=16384, r=8, p=1),
 which would require 208M operations and 16 MB memory per test in a
 brute force key search.
 When creating a new archive, a 32 byte salt is generated
-using CryptGenRandom() in Windows or from /dev/urandom in Unix/Linux,
+from F</dev/urandom>,
 such that the first byte is different from the normal header
 of an unencrypted archive (C<z> or C<7>). A multi-part archive
 is encrypted with a single keystream as if the parts were concatenated.
@@ -392,12 +380,12 @@ I<pre> selects a pre/post processing step before context modeling as follows.
     2 = Byte aligned LZ77
     3 = BWT (Burrows-Wheeler Transform)
     4 = E8E9
-    5 = E8E9 + packed LZ77 
+    5 = E8E9 + packed LZ77
     6 = E8E9 + byte aligned LZ77
     7 = E8E9 + BWT
 
-The E8E9 transform (4..7) improves the compression of x86 executable
-files (.exe or .dll). The transform scans backward for 5 byte patterns of
+The E8E9 transform (4..7) improves the compression of x86 machine
+code. The transform scans backward for 5 byte patterns of
 the form (E8|E9 xx xx xx 00|FF) hex and adds the block offset to the three
 middle bytes. The E8 and E9 opcodes are CALL and JMP, respectively. The
 transform replaces relative addresses with absolute addresses. The transform
@@ -552,7 +540,7 @@ left, making the context hash effectively order 6.
 
 =item -noattributes
 
-With C<add>, do not save Windows attributes or Unix/Linux permissions
+With C<add>, do not save POSIX permissions
 to the archive. With C<extract>, ignore the saved values and extract using
 default values. With C<list>, do not list or compare attributes.
 
@@ -562,11 +550,10 @@ default values. With C<list>, do not list or compare attributes.
 
 In the first form, do not add, extract, or list files that match any I<file>
 by name. I<file> may contain
-wildcards C<*> and C<?> that match any string or character respectively,
-including C</>. A match to a directory also matches all of
-its contents. In Windows, matches are not case sensitive, and C<\>
-matches C</>. In Unix/Linux, arguments with wildcards must be quoted
-to protect them from the shell.
+wildcards C<*> and C<?> that match any sequence of bytes or one byte,
+respectively, including C</>. A match to a directory also matches all of
+its contents. Matching is case sensitive. Quote wildcard arguments to
+prevent expansion by the shell.
 
 When comparing with C<list> I<files>, C<-not => means do not list identical
 files. Additonally it is possible to suppress listing of
@@ -651,8 +638,8 @@ usage but run slower. Selecting more threads than cores does not help.
 With C<add> and C<list> rename external I<files> to respective
 internal I<names>. With C<extract>, rename internal I<files>
 to external I<names>. When I<files> is empty, prefix the extracted
-files with the first name in I<names>, inserting C</> if needed
-and removing C<:> from drive letters. For example:
+files with the first name in I<names>, inserting C</> if needed.
+For example,
 
     zpaq extract archive file dir -to newfile newdir
 
@@ -660,8 +647,7 @@ extracts C<file> as C<newfile> and C<dir> as C<newdir>.
 
     zpaq extract archive -to tmp
 
-will extract C<foo> or C</foo> as C<tmp/foo> and extract C<C:/foo>
-or C<C:foo> as C<tmp/C/foo>.
+extracts C<foo> or C</foo> as C<tmp/foo>.
 
     zpaq add archive dir -to newdir
 
@@ -721,10 +707,10 @@ Returns 0 if successful, 1 in case of warnings, or 2 in case of an error.
 
 =head1 ENVIRONMENT
 
-In Windows, the default number of threads (set by C<-threads>) is
-%NUMBER_OF_PROCESSORS%. In Linux, the number of lines of the
-form "Processor : 0", "Processor : 1",... in F</cpu/procinfo>
-is used instead.
+By default, zpaq reads the processor count from C<sysctl> on BSD and
+macOS or counts processor entries in F</proc/cpuinfo> on Linux. It uses
+one thread if detection fails and at most two by default on 32-bit
+systems. Use C<-threads> to override the default.
 
 =head1 STANDARDS
 

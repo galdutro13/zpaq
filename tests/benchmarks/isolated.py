@@ -10,7 +10,7 @@ import time
 from types import SimpleNamespace
 
 from assess import assess, write_csv
-from build import FLAGS, PERF, PLATFORM, ROOT, environment, power_source, sha
+from build import FLAGS, PERF, ROOT, environment, power_source, sha
 from compare import measure
 from results import summarize
 
@@ -37,7 +37,7 @@ def compile_benchmarks(source, dest, index):
     result = {"library": sha(source / "libzpaq.a")}
     for program in programs:
         extra = ["-DZPAQ_COUNT_NEW"] if program == "index-count" else []
-        subprocess.run(["clang++", *FLAGS.split(), "-std=c++23", *PLATFORM.split(), "-pthread",
+        subprocess.run(["clang++", *FLAGS.split(), "-std=c++23", "-pthread",
                         "-I", source, "-I", source / "src", *extra, bench, *platform, *archive,
                         source / "libzpaq.a", "-o", dest / program], check=True)
         result[program] = sha(dest / program)

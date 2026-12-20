@@ -27,7 +27,7 @@ static void readFile(const std::string& file, size_t size) {
   std::vector<char> input(size), buf(131072);
   for (auto& b : input) b = char(rnd());
   {
-    FileHandle f(file.c_str(), WB);
+    FileHandle f(file.c_str(), "wb");
     expect(bool(f), "open");
     if (size) expect(fwrite(input.data(), 1, size, f.get()) == size, "write");
   }

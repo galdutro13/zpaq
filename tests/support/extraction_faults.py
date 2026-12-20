@@ -29,10 +29,10 @@ def build(directory, tree=ROOT):
     worker = directory / "extract_jobs.cpp"
     worker.write_text("#include <cstdlib>\n" + source)
     objects = tree / "build/release/src"
-    app = [p for part in ("cli", "archive", "platform") for p in sorted((objects / part).glob("*.o"))
-           if p.name != "extract_jobs.o"]
+    app = [objects / part / p.with_suffix(".o").name for part in ("cli", "archive", "platform")
+           for p in sorted((tree / "src" / part).glob("*.cpp")) if p.name != "extract_jobs.cpp"]
     binary = directory / "zpaq"
-    subprocess.run(["clang++", "-std=c++23", "-Dunix", "-DNOJIT", "-O3", "-march=native",
+    subprocess.run(["clang++", "-std=c++23", "-DNOJIT", "-O3", "-march=native",
                     "-pthread", "-I", tree, "-I", tree / "src", worker, *app, tree / "libzpaq.a",
                     "-o", binary], check=True)
     return binary

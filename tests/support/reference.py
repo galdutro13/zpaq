@@ -11,5 +11,6 @@ if __name__ == "__main__":
     for name in ("Makefile", "zpaq.cpp", "libzpaq.h", "libzpaq.cpp"):
         data = subprocess.check_output(["git", "show", f"{REVISION}:{name}"], cwd=ROOT)
         (TARGET / name).write_bytes(data)
+    # The frozen 7.15 sources require an explicit Unix target.
     subprocess.run(["make", "-B", "zpaq", "CPPFLAGS=-Dunix -DNOJIT", "CXX=clang++"],
                    cwd=TARGET, check=True)

@@ -6,7 +6,6 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "archive/progress.h"
-#include "platform/encoding.h"
 #include <algorithm>
 #include <array>
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
@@ -19,16 +18,13 @@ namespace zpaq {
 
 // A zero read may mean an I/O failure. Also reject a short input when the
 // platform reports no error flag (or a file changed during the scan).
-static bool completeInput(FP file, const FileMap::value_type& entry, int64_t bytes) {
-#ifdef unix
+static bool completeInput(FILE* file, const FileMap::value_type& entry, int64_t bytes) {
   if (ferror(file)) {
-    printerr(entry.first.c_str());
+    perror(entry.first.c_str());
     return false;
   }
-#endif
   if (bytes==entry.second.size) return true;
-  printUTF8(entry.first.c_str(), stderr);
-  fprintf(stderr, ": size changed during backup\n");
+  fprintf(stderr, "%s: size changed during backup\n", entry.first.c_str());
   return false;
 }
 
@@ -42,13 +38,11 @@ void packStreams(const Options& options, Update& update, OutputArchive& out) {
     FileMap::iterator p=update.candidates[fi];
     print_progress(update.total_size, total_done, options.summary);
     if (options.summary<=0) {
-      printf("+ ");
-      printUTF8(p->first.c_str());
-      printf(" %1.0f\n", p->second.size+0.0);
+      printf("+ %s %1.0f\n", p->first.c_str(), p->second.size+0.0);
     }
-    FileHandle in(p->first.c_str(), RB);
+    FileHandle in(p->first.c_str(), "rb");
     if (!in) {
-      printerr(p->first.c_str());
+      perror(p->first.c_str());
       update.total_size-=p->second.size;
       ++update.errors;
       continue;
@@ -110,7 +104,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
   unsigned frags=0;    // number of fragments in sb
   unsigned redundancy=0;  // estimated bytes that can be compressed out of sb
   unsigned text=0;     // number of fragents containing text
-  unsigned exe=0;      // number of fragments containing x86 (exe, dll)
+  unsigned exe=0;      // number of fragments containing x86 instructions
   const int ON=4;      // number of order-1 tables to save
   unsigned char o1prev[ON*256]={0};  // last ON order 1 predictions
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
@@ -135,11 +129,11 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
       FileMap::iterator p=update.candidates[fi];
 
       // Open input file
-      in.open(p->first.c_str(), RB);
+      in.open(p->first.c_str(), "rb");
       if (!in) {  // skip if not found
         p->second.date=0;
         update.total_size-=p->second.size;
-        printerr(p->first.c_str());
+        perror(p->first.c_str());
         ++update.errors;
         continue;
       }
@@ -343,13 +337,8 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
       if (options.summary<=0) {
         string newname=renamePath(options, p->first.c_str());
         FileMap::iterator a=state.entries.find(newname);
-        if (a==state.entries.end() || a->second.date==0) printf("+ ");
-        else printf("# ");
-        printUTF8(p->first.c_str());
-        if (newname!=p->first) {
-          printf(" -> ");
-          printUTF8(newname.c_str());
-        }
+        printf("%c %s", a==state.entries.end() || !a->second.date ? '+' : '#', p->first.c_str());
+        if (newname!=p->first) printf(" -> %s", newname.c_str());
         printf(" %1.0f", p->second.size+0.0);
         if (fsize!=p->second.size) printf(" -> %1.0f", fsize+0.0);
         printf("\n");

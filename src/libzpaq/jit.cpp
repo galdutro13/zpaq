@@ -11,11 +11,7 @@
 #endif
 #endif
 #ifndef NOJIT
-#ifdef unix
 #include <sys/mman.h>
-#else
-#include <windows.h>
-#endif
 #endif
 
 namespace libzpaq {
@@ -34,24 +30,14 @@ void allocx(U8* &p, int &n, int newsize) {
   n=0;
 #else
   if (p || n) {
-    if (p)
-#ifdef unix
-      munmap(p, n);
-#else // Windows
-      VirtualFree(p, 0, MEM_RELEASE);
-#endif
+    if (p) munmap(p, n);
     p=0;
     n=0;
   }
   if (newsize>0) {
-#ifdef unix
     p=(U8*)mmap(0, newsize, PROT_READ|PROT_WRITE|PROT_EXEC,
                 MAP_PRIVATE|MAP_ANON, -1, 0);
     if ((void*)p==MAP_FAILED) p=0;
-#else
-    p=(U8*)VirtualAlloc(0, newsize, MEM_RESERVE|MEM_COMMIT,
-                        PAGE_EXECUTE_READWRITE);
-#endif
     if (p)
       n=newsize;
     else {
@@ -332,11 +318,7 @@ int ZPAQL::assemble() {
     put1(0x51);               // push rcx
     put3(0x4889e5);           // mov rbp, rsp
     put4(0x4883c570);         // add rbp, 112
-#if defined(unix) && !defined(__CYGWIN__)
     put2l(0x48bf, this);      // mov rdi, this
-#else  // Windows
-    put2l(0x48b9, this);      // mov rcx, this
-#endif
     put2l(0x49bb, &flush1);   // mov r11, &flush1
     put3(0x41ffd3);           // call r11
     put1(0x59);               // pop rcx
@@ -877,11 +859,6 @@ int Predictor::assemble_p() {
   put1(0x57);                 // push edi/rdi
   if (S==4)
     put4(0x8b7c2414);         // mov edi,[esp+0x14] ; pr
-  else {
-#if !defined(unix) || defined(__CYGWIN__)
-    put3(0x4889cf);           // mov rdi, rcx (1st arg in Win64)
-#endif
-  }
 
   // Code predict() for each component
   const int n=hcomp[6];  // number of components
@@ -1267,12 +1244,7 @@ int Predictor::assemble_p() {
     put4(0x8b6c2418);          // mov ebp,[esp+0x18] ; (2nd arg = y)
   }
   else {
-#if defined(unix) && !defined(__CYGWIN__)  // (1st arg already in rdi)
-    put3(0x4889f5);            // mov rbp, rsi (2nd arg in Linux-64)
-#else
-    put3(0x4889cf);            // mov rdi, rcx (1st arg in Win64)
-    put3(0x4889d5);            // mov rbp, rdx (2nd arg)
-#endif
+    put3(0x4889f5);            // mov rbp, rsi (System V AMD64, 1st arg already in rdi)
   }
 
   // Code update() for each component

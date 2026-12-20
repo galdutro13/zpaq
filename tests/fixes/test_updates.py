@@ -3,14 +3,12 @@ import hashlib
 import os
 import random
 import subprocess
-import unittest
 
 from support.case import ArchiveCase, FIXTURES
 from support.normalization import STAMP
 
 
 class Updates(ArchiveCase):
-    @unittest.skipUnless(os.name == "posix", "requires Unix permissions")
     def test_noattributes_transition(self):
         # As documented for add, only saved permissions participate in
         # comparisons. -force checks the contents even with an unchanged date.
@@ -95,7 +93,6 @@ class Updates(ArchiveCase):
         self.call("a", "metadata", "doc")
         self.call("x", "metadata", "-test")
 
-    @unittest.skipUnless(os.name == "posix", "requires flock")
     def test_writer_lock(self):
         import fcntl
         self.put("old")

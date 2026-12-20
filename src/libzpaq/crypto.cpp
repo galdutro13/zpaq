@@ -9,10 +9,6 @@
 #include "arm_features.h"
 #include <bit>
 #include <stdio.h>
-#ifndef unix
-#include <windows.h>
-#include <wincrypt.h>
-#endif
 
 namespace libzpaq {
 
@@ -398,26 +394,14 @@ void stretchKey(char* out, const char* in, const char* salt) {
 // Put n cryptographic random bytes in buf[0..n-1].
 // The first byte will not be 'z' or '7' (start of a ZPAQ archive).
 // For a pure random number, discard the first byte.
-// In VC++, must link to advapi32.lib.
 
 void random(char* buf, int n) {
-#ifdef unix
   FILE* in=fopen("/dev/urandom", "rb");
   if (in && int(fread(buf, 1, n, in))==n)
     fclose(in);
   else {
     error("key generation failed");
   }
-#else
-  HCRYPTPROV h;
-  if (CryptAcquireContext(&h, NULL, NULL, PROV_RSA_FULL,
-      CRYPT_VERIFYCONTEXT) && CryptGenRandom(h, n, (BYTE*)buf))
-    CryptReleaseContext(h, 0);
-  else {
-    fprintf(stderr, "CryptGenRandom: error %d\n", int(GetLastError()));
-    error("key generation failed");
-  }
-#endif
   if (n>=1 && (buf[0]=='z' || buf[0]=='7'))
     buf[0]^=0x80;
 }

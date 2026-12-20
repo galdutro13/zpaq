@@ -295,7 +295,7 @@ Os pisos de 80% das linhas e 65% dos ramos foram superados em todas as áreas pr
 
 ### Alcance e limitações
 
-Estes ensaios medem as cargas descritas no Mac usado, com arquivos temporários e o cache do sistema operacional ativo. Os resultados dependem dos dados, do dispositivo de armazenamento, da concorrência e da plataforma. As duas séries e o controle reduzem o efeito de variações de carga, mas não representam máquinas independentes. Um resultado inconclusivo não prova equivalência de desempenho. Windows, Linux, outras implementações de biblioteca padrão e o JIT x86 permanecem sem validação de execução neste ciclo.
+Estes ensaios medem as cargas descritas no Mac usado, com arquivos temporários e o cache do sistema operacional ativo. Os resultados dependem dos dados, do dispositivo de armazenamento, da concorrência e da plataforma. As duas séries e o controle reduzem o efeito de variações de carga, mas não representam máquinas independentes. Um resultado inconclusivo não prova equivalência de desempenho. Linux, outras implementações de biblioteca padrão e o JIT x86 permanecem sem validação de execução neste ciclo.
 
 ### Pendências e próximos ensaios
 

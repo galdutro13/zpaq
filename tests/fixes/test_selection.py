@@ -5,7 +5,7 @@ from support.case import ArchiveCase
 
 
 class Selection(ArchiveCase):
-    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "requires Unix user permissions")
+    @unittest.skipUnless(os.geteuid() != 0, "requires Unix user permissions")
     def test_failed_directory_scan_preserves_history(self):
         self.put("tree/sub/doc")
         self.call("a", "arc", "tree", "-m00")

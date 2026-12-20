@@ -1,6 +1,6 @@
 CXX?=g++
 INCLUDES=-I. -Isrc
-PLATFORM_FLAGS=-Dunix
+PLATFORM_FLAGS=
 ifeq (,$(filter i%86 x86_64 amd64,$(firstword $(subst -, ,$(shell $(CXX) -dumpmachine)))))
 PLATFORM_FLAGS+=-DNOJIT
 endif

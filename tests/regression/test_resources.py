@@ -90,8 +90,11 @@ class Resources(ArchiveCase):
         self.assertIn(b" back 512 511 510 ", text)
         self.assertIn(b" repeat 512 512 512 ", text)
         before = self.snapshot()
-        self.call("x", "arc", "-to", "dst", "-test", "-t8")
-        self.assertEqual(before, self.snapshot())
+        for threads in (1, 8):
+            report = self.call("x", "arc", "-to", "dst", "-test", f"-t{threads}")
+            for name in ("seed", *files):
+                self.assertEqual(report.stdout.count(f"> dst/{name}\n".encode()), 1)
+            self.assertEqual(before, self.snapshot())
         self.put("dst/sparse", b"x" * 200000)
         self.call("x", "arc", "-to", "dst", "-force", "-not", "seed", "-t3")
         for name, data in files.items():

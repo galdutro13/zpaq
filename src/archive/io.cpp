@@ -2,7 +2,7 @@
 #include "archive/io.h"
 #include "common/decimal.h"
 #include <algorithm>
-#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
 #include <sys/stat.h>
 #endif
 
@@ -45,7 +45,7 @@ void InputArchive::seek(int64_t p, int whence) {
   const size_t index=it-ends.begin();
   if (index!=current) {
     const string next=subpart(fn, index+1);
-    fp.open(next.c_str(), RB);
+    fp.open(next.c_str(), "rb");
     if (!fp) ioerr(next.c_str());
     current=index;
   }
@@ -67,7 +67,7 @@ InputArchive::InputArchive(const char* filename, const char* password,
     const string parti=subpart(filename, i);
     if (i>1 && parti==part0) break;
     FileHandle temporary;
-#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
     // A name without part substitutions denotes a single file. Obtain
     // the regular file length from the same descriptor that will read it.
     // Other inputs keep the ordinary size probe and reopen protocol.
@@ -75,14 +75,14 @@ InputArchive::InputArchive(const char* filename, const char* password,
 #else
     FileHandle& part=temporary;
 #endif
-    part.open(parti.c_str(), RB);
+    part.open(parti.c_str(), "rb");
     if (!part) {
       // A failed size probe must not be retried as a successful open with
       // no extent. Another reader can release its descriptor in between.
       if (i==1 || exists(parti)) ioerr(parti.c_str());
       break;
     }
-#if defined(ZPAQ_NATIVE_A64) && defined(unix) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SINGLE_FILE)
     if (&part==&fp) {
       // Decoder supplies its own 64 KiB buffer. Failure to change
       // stdio buffering leaves the same fread() interface in place.
@@ -104,7 +104,7 @@ InputArchive::InputArchive(const char* filename, const char* password,
 
   // Open first part
   const string part1=subpart(filename, 1);
-  if (!fp) fp.open(part1.c_str(), RB);
+  if (!fp) fp.open(part1.c_str(), "rb");
   if (!isopen()) ioerr(part1.c_str());
   assert(fp);
 
@@ -140,7 +140,7 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
 
   // Open existing file
   char salt[32]={0};
-  if (!createOnly) fp.open(filename, RBPLUS);
+  if (!createOnly) fp.open(filename, "rb+");
   if (isopen()) {
     if (off!=0) error("file exists and off > 0");
     if (password) {
@@ -152,7 +152,7 @@ OutputArchive::OutputArchive(const char* filename, const char* password,
 
   // Create new file
   else {
-    fp.open(filename, WBEXCL);
+    fp.open(filename, "wbx");
     if (!isopen()) ioerr(filename);
     if (createOnly) fp.lockForUpdate();
     if (password) {

@@ -22,6 +22,7 @@ def run(*cmd, cwd=ROOT, profile=None):
     subprocess.run(cmd, env=env, cwd=cwd, check=True)
 
 
+# The frozen 7.15 sources require an explicit Unix target.
 flags = ["clang++", "-Dunix", "-DNOJIT", "-I", TARGET, "-pthread", "-O0", "-g",
          "-fprofile-instr-generate", "-fcoverage-mapping"]
 run(*flags, "-c", TARGET / "libzpaq.cpp", "-o", build / "libzpaq.o")

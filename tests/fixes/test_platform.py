@@ -1,10 +1,21 @@
-"""Portable CLI checks for Windows filename and replacement semantics."""
+"""POSIX filenames and replacement of existing extraction targets."""
 import unicodedata
 
 from support.case import ArchiveCase, STAMP
 
 
 class Platform(ArchiveCase):
+    def test_literal_path_bytes(self):
+        # ':' and '\' belong to the name. Only '/' separates components.
+        name = r"A:100%\Doc"
+        self.put(name, b"literal")
+        self.call("a", "arc", name, "-m00")
+        listing = self.call("l", "arc", "-all").stdout
+        self.assertIn(("0001/" + name).encode(), listing)
+        self.assertNotIn(name.encode(), self.call("l", "arc", name.lower()).stdout)
+        self.call("x", "arc", "-to", "out")
+        self.assert_file("out/" + name, b"literal")
+
     def test_supplementary_names(self):
         files = {"a.txt": b"plain", "a😀.txt": b"face", "aç.txt": b"accent",
                  "a𠀀.txt": b"cjk"}

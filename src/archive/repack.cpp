@@ -3,7 +3,7 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "archive/journal.h"
-#include "platform/encoding.h"
+#include <cstdio>
 #include <filesystem>
 
 namespace zpaq {
@@ -16,11 +16,7 @@ void checkDestination(const string& archive, const char* destination) {
   for (int i=1; ; ++i) {
     const string part=subpart(archive, i);
     if ((i>1 && part==zero) || !exists(part)) break;
-#ifdef unix
     const bool same=std::filesystem::equivalent(part, destination);
-#else
-    const bool same=std::filesystem::equivalent(utow(part.c_str()), utow(destination));
-#endif
     if (same) error("output is an input archive part");
   }
 }
@@ -43,7 +39,7 @@ static int64_t copy(libzpaq::Reader& in, libzpaq::Writer& out, uint64_t n=~0ull)
 
 int copyArchive(const Options& options) {
   InputArchive in(options.archive.c_str(), options.password);
-  if (options.force) delete_file(options.repack);
+  if (options.force) std::remove(options.repack);
   if (exists(options.repack)) error("output file exists");
 
   // Get key and salt
@@ -53,17 +49,15 @@ int copyArchive(const Options& options) {
   // Copy
   OutputArchive out(options.repack, options.new_password, salt, 0);
   copy(in, out);
-  printUTF8(options.archive.c_str());
-  printf(" %1.0f ", in.tell()+.0);
-  printUTF8(options.repack);
-  printf(" -> %1.0f\n", out.tell()+.0);
+  printf("%s %1.0f %s -> %1.0f\n", options.archive.c_str(), in.tell()+.0,
+         options.repack, out.tell()+.0);
   out.close();
   return 0;
 }
 
 int createIndex(const Options& options, const ArchiveState& state, int64_t sz) {
   if (state.versions.size()<2) error("no journaling data");
-  if (options.force) delete_file(options.index);
+  if (options.force) std::remove(options.index);
   if (exists(options.index)) error("index file exists");
 
   // Get salt
@@ -103,8 +97,7 @@ int createIndex(const Options& options, const ArchiveState& state, int64_t sz) {
     int64_t n=end-in.tell();
     if (copy(in, out, n)!=n) error("EOF");  // copy H and I blocks
   }
-  printUTF8(options.index);
-  printf(" -> %1.0f\n", out.tell()+.0);
+  printf("%s -> %1.0f\n", options.index, out.tell()+.0);
   out.close();
   return 0;
 }
@@ -123,7 +116,7 @@ int repackSelected(const Options& options, ArchiveState& state, int64_t sz) {
 
   // Open output
   if (!options.force && exists(options.repack)) error("repack output exists");
-  delete_file(options.repack);
+  std::remove(options.repack);
   char salt[32]={0};
   if (options.new_password) libzpaq::random(salt, 32);
   OutputArchive out(options.repack, options.new_password, salt, 0);
@@ -180,10 +173,8 @@ int repackSelected(const Options& options, ArchiveState& state, int64_t sz) {
   }
 
   // Summarize result
-  printUTF8(options.archive.c_str());
-  printf(" %1.0f -> ", sz+.0);
-  printUTF8(options.repack);
-  printf(" %1.0f\n", out.tell()+.0);
+  printf("%s %1.0f -> %s %1.0f\n", options.archive.c_str(), sz+.0,
+         options.repack, out.tell()+.0);
 
   // Rewrite C block
   out.seek(cstart, SEEK_SET);

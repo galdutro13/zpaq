@@ -319,9 +319,10 @@ def sample(program, root, cmd, initial):
     elif cmd[0] == "x" and "-test" not in cmd:
         # Only the contents of out are archived, not the newly created parent.
         expected = source(root, cmd)
-        if "s0" in cmd[1]:
-            # Streaming restores the current write time, not the original mtime.
-            restored = out / expected.name
+        restored = out / expected.name
+        if "s0" in cmd[1] and restored.stat().st_mtime_ns != expected.stat().st_mtime_ns:
+            # Historical streaming readers used the extraction time. Keep a
+            # distinct digest so a change of behavior fails the paired check.
             if not started - 10**9 <= restored.stat().st_mtime_ns <= finished + 10**9:
                 raise ValueError("unexpected streaming timestamp")
             def check(p):

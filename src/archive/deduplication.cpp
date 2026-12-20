@@ -76,7 +76,7 @@ bool equalFile(const vector<Fragment>& fragments, FileMap::const_iterator p, con
     return exists(filename);
 
   // compare sizes
-  FileHandle in(filename, RB);
+  FileHandle in(filename, "rb");
   if (!in) return false;
   fseeko(in.get(), 0, SEEK_END);
   if (ftello(in.get())!=p->second.size) return false;

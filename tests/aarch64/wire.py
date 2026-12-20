@@ -35,6 +35,7 @@ def historical(work):
     for name in ("libzpaq.h", "libzpaq.cpp"):
         (work / name).write_bytes(run(["git", "-C", ROOT, "show", HISTORY + ":" + name]))
     exe = work / "segments"
+    # The frozen 7.15 sources require an explicit Unix target.
     cmd = [
         "clang++",
         "-O2",

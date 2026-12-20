@@ -6,9 +6,9 @@ O executável reúne três camadas da aplicação e se liga a uma biblioteca est
 
 | Camada | Responsabilidade | Dependências |
 |---|---|---|
-| [CLI](../../src/cli/) | Entrada do processo, conversão de argumentos, opções, ajuda, despacho, medição de tempo e código de saída | Arquivamento, plataforma e API pública |
+| [CLI](../../src/cli/) | Entrada do processo, leitura dos argumentos, opções, ajuda, despacho, medição de tempo e código de saída | Arquivamento, plataforma e API pública |
 | [Arquivamento](../../src/archive/) | Seleção, histórico, transações, leitura e escrita de arquivos, filas de trabalho | Plataforma, utilitários comuns e API pública |
-| [Plataforma](../../src/platform/) | Arquivos, codificação, relógio, operações específicas de Windows e Unix e primitivas de sincronização | APIs de sistema e tipos comuns, incluindo o callback de erro da biblioteca |
+| [Plataforma](../../src/platform/) | Arquivos POSIX, bloqueio de atualização, relógio, normalização de destinos no macOS e sincronização | APIs de sistema e tipos comuns, incluindo o callback de erro da biblioteca |
 | [Biblioteca](../../src/libzpaq/) | Formato ZPAQ, compressão, descompressão, modelos, criptografia e execução ZPAQL | C++, utilitários comuns, primitivas do sistema e divsufsort |
 | [Utilitários comuns](../../src/common/) | Conversão decimal e leitura de inteiros com ordem de bytes explícita para a biblioteca e o arquivador | Biblioteca padrão de C++23 |
 | [divsufsort](../../third_party/divsufsort/) | Ordenação de sufixos usada nas transformações | Implementação original com licença MIT |
@@ -73,7 +73,7 @@ Cada leitor indexado reutiliza um `StringBuffer`. Quando precisa descomprimir at
 
 `ExtractJob::selectBlock` reserva o trabalho. O mutex de estado também protege o máximo de memória, os contadores e os diagnósticos. A descompressão e a verificação dos hashes ocorrem fora dele. Para a restauração de blocos com pelo menos 64 fragmentos e saída representável em 32 bits, o trabalhador guarda os deslocamentos enquanto verifica os hashes. O uso é de quatro bytes por fragmento até o último solicitado no bloco. Uma falha na alocação opcional mantém a soma direta. O modo `-test` dispensa o cálculo de posições de escrita. O mutex de escrita protege o arquivo aberto e o progresso de cada entrada. Uma escrita contígua bem-sucedida dispensa o próximo reposicionamento. Um intervalo esparso, uma posição desconhecida ou uma escrita parcial exige uma busca explícita. Quando ambos são necessários, a escrita adquire o mutex de estado por um intervalo curto.
 
-`FileHandle` fecha cada arquivo sob sua responsabilidade, inclusive quando uma exceção interrompe o processamento. A restauração de atributos recebe a propriedade por `release()`. A gravação da cauda de `OutputArchive` depende do fechamento explícito. O destrutor libera o arquivo sem confirmar dados pendentes. O objeto AES usa propriedade exclusiva.
+`FileHandle` fecha cada arquivo sob sua responsabilidade, inclusive quando uma exceção interrompe o processamento. A extração verifica o fechamento com `reset()` antes de aplicar a data e as permissões POSIX. O leitor, a listagem e o reempacotamento preservam os atributos legados de cinco bytes sem aplicá-los ao sistema de arquivos. A gravação da cauda de `OutputArchive` depende do fechamento explícito. O destrutor libera o arquivo sem confirmar dados pendentes. O objeto AES usa propriedade exclusiva.
 
 No índice, o mapa mantém a ordenação por nome e os iteradores usados pelos blocos. O cálculo dos totais mantém uma pilha de diretórios presentes no mapa. Como os descendentes têm chaves contíguas, cada diretório sai da pilha assim que o prefixo muda. A soma inclui as mesmas entradas da versão anterior, mesmo com diretórios intermediários ausentes. A listagem reserva espaço para as entradas internas visíveis e as externas. O cálculo de tamanhos dos diretórios também conta as entradas vigentes, sem outra passagem pelo mapa.
 

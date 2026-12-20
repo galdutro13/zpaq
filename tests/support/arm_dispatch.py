@@ -46,7 +46,7 @@ def check():
         directory = Path(temp)
         header = directory / "probe.h"
         header.write_text(PROBE)
-        flags = ["clang++", "-std=c++23", "-Dunix", "-DNOJIT", "-O3", "-march=native",
+        flags = ["clang++", "-std=c++23", "-DNOJIT", "-O3", "-march=native",
                  "-I", ROOT, "-I", ROOT / "src"]
         objects = []
         for name in ("crypto", "hash"):

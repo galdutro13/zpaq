@@ -3,32 +3,33 @@
 #include "archive/reader.h"
 #include "archive/selection.h"
 #include "archive/deduplication.h"
-#include "platform/encoding.h"
 #include "archive/io.h"
 #include "archive/repack.h"
 #include "archive/extract_jobs.h"
 #include <exception>
 #include <filesystem>
 #include <set>
+#include <sys/stat.h>
 #include <unordered_set>
 #ifdef __APPLE__
 #include "platform/mac_filename.h"
+#include <unistd.h>
 #endif
 
 namespace zpaq {
 
 // Streaming output destination
 struct OutputFile: public libzpaq::Writer {
-  FP f;
+  FILE* f;
   void put(int c) override {
     char ch=c;
     write(&ch, 1);
   }
   void write(const char* buf, int n) override {
-    if (f!=FPNULL && (fwrite(buf, 1, n, f)!=size_t(n) || writeFailed(f)))
+    if (f && (fwrite(buf, 1, n, f)!=size_t(n) || ferror(f)))
       error("streaming write failed");
   }
-  OutputFile(FP out=FPNULL): f(out) {}
+  explicit OutputFile(FILE* out): f(out) {}
 };
 
 static void validateBlocks(const vector<Block>& blocks, size_t fragmentCount) {
@@ -56,10 +57,8 @@ struct Selection {
 // applying metadata to an existing destination.
 static void checkOutputs(const Options& options, const FileMap& entries) {
   namespace fs=std::filesystem;
-  std::unordered_set<fs::path::string_type> names;
-#ifdef unix
+  std::unordered_set<string> names;
   std::set<std::pair<dev_t, ino_t>> existing;
-#endif
   fs::path lastParent, resolved;
 #ifdef __APPLE__
   bool insensitive=false;
@@ -67,15 +66,11 @@ static void checkOutputs(const Options& options, const FileMap& entries) {
   for (const auto& [name, entry] : entries) {
     if (!entry.date || name.empty() || name.ends_with('/')) continue;
     const string fn=renamePath(options, name);
-#ifdef unix
     const fs::path path(fn);
     struct stat sb;
     if (options.force && stat(fn.c_str(), &sb)==0 &&
         !existing.emplace(sb.st_dev, sb.st_ino).second)
       error("multiple files have the same extraction destination");
-#else
-    const fs::path path(utow(fn.c_str()));
-#endif
     const auto parent=path.has_parent_path() ? path.parent_path() : fs::path(".");
     if (parent!=lastParent) {
       lastParent=parent;
@@ -94,8 +89,6 @@ static void checkOutputs(const Options& options, const FileMap& entries) {
     auto key=(resolved/path.filename()).native();
 #ifdef __APPLE__
     normalizeDestination(key, insensitive);
-#elif !defined(unix)
-    CharLowerBuffW(key.data(), DWORD(key.size()));
 #endif
     if (!names.insert(std::move(key)).second)
       error("multiple files have the same extraction destination");
@@ -117,19 +110,15 @@ static Selection selectFiles(ExtractJob& job) {
       const bool isdir=p->first[p->first.size()-1]=='/';
       if (!options.repack && !options.dotest && options.force && !isdir && equalFile(state.fragments, p, fn.c_str())) {
         if (options.summary<=0) {  // identical
-          printf("= ");
-          printUTF8(fn.c_str());
-          printf("\n");
+          printf("= %s\n", fn.c_str());
         }
-        close(fn.c_str(), p->second.date, p->second.attr);
+        restoreMetadata(fn.c_str(), p->second.date, p->second.attr);
         ++skipped;
       }
       else if (!options.repack && !options.dotest && !options.force &&
                (isdir ? directoryExists(fn) : exists(fn))) {
         if (options.summary<=0) {
-          printf("? ");
-          printUTF8(fn.c_str());
-          printf("\n");
+          printf("? %s\n", fn.c_str());
         }
         ++skipped;
       }
@@ -142,8 +131,7 @@ static Selection selectFiles(ExtractJob& job) {
           unsigned j=p->second.ptr[i];  // fragment index
           if (j==0 || j>=state.fragments.size() || state.fragments[j].usize<-1) {
             fflush(stdout);
-            printUTF8(p->first.c_str(), stderr);
-            fprintf(stderr, ": bad frag IDs, skipping...\n");
+            fprintf(stderr, "%s: bad frag IDs, skipping...\n", p->first.c_str());
             p->second.data=-1;  // skip
             continue;
           }
@@ -198,11 +186,11 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
         const string name=renamePath(options, dtptr->first);
         FileEntry& entry=dtptr->second;
         const bool complete=size_t(entry.data)==entry.ptr.size();
-        if (!close(name.c_str(), complete ? entry.date : 0,
-                   complete ? entry.attr : 0, outf.release())) {
-          printerr(name.c_str());
+        if (!outf.reset()) {
+          perror(name.c_str());
           if (entry.data>0) --entry.data;
         }
+        else if (complete) restoreMetadata(name.c_str(), entry.date, entry.attr);
       }
       dtptr=state.entries.end();
     };
@@ -236,13 +224,11 @@ static void extractStreams(ExtractJob& job, InputArchive& in) {
                 {
                   std::lock_guard<std::mutex> guard(job.mutex);
                   if (options.summary<=0) {
-                    printf("> ");
-                    printUTF8(outname.c_str());
-                    printf("\n");
+                    printf("> %s\n", outname.c_str());
                   }
                   if (!options.dotest && makepath(outname)) {
-                    outf.open(outname.c_str(), WB);
-                    if (!outf) printerr(outname.c_str());
+                    outf.open(outname.c_str(), "wb");
+                    if (!outf) perror(outname.c_str());
                   }
                 }
               }
@@ -343,19 +329,13 @@ int extract(const Options& options) {
          std::ranges::any_of(state.blocks, &Block::ready))
     decompressThread(job, key);
 
-  // Create empty directories and set file dates and attributes
+  // Create empty directories and restore their metadata after their children.
   bool directoryError=false;
   if (!options.dotest) {
-    for (FileMap::reverse_iterator p=state.entries.rbegin(); p!=state.entries.rend(); ++p) {
-      if (p->second.data>=0 && p->second.date && p->first!="") {
-        string s=renamePath(options, p->first);
-        if (p->first[p->first.size()-1]=='/') {
-          if (!makepath(s, p->second.date, p->second.attr)) directoryError=true;
-        }
-        else if (size_t(p->second.data)==p->second.ptr.size() &&
-                 (p->second.attr&0x1ff)=='w'+256)  // read-only?
-          close(s.c_str(), 0, p->second.attr);
-      }
+    for (auto p=state.entries.rbegin(); p!=state.entries.rend(); ++p) {
+      if (p->second.data>=0 && p->second.date && p->first.ends_with('/') &&
+          !makepath(renamePath(options, p->first), p->second.date, p->second.attr))
+        directoryError=true;
     }
   }
 
@@ -371,10 +351,8 @@ int extract(const Options& options) {
         if (++errors==1)
           fprintf(stderr,
           "\nFailed (extracted/total fragments, file):\n");
-        fprintf(stderr, "%u/%u ",
-                int(p->second.data), int(p->second.ptr.size()));
-        printUTF8(fn.c_str(), stderr);
-        fprintf(stderr, "\n");
+        fprintf(stderr, "%u/%u %s\n", unsigned(p->second.data),
+                unsigned(p->second.ptr.size()), fn.c_str());
       }
     }
   }

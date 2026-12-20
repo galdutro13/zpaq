@@ -20,7 +20,7 @@
 
 namespace libzpaq {
 
-// E8E9 transform of buf[0..n-1] to improve compression of .exe and .dll.
+// E8E9 transform of buf[0..n-1] to improve compression of x86 machine code.
 // Patterns (E8|E9 xx xx xx 00|FF) at offset i replace the 3 middle
 // bytes with x+i mod 2^24, LSB first, reading backward.
 void e8e9(unsigned char* buf, int n) {

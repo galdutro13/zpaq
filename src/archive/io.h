@@ -103,7 +103,7 @@ public:
     assert(fp);
     if (!ptr) return;
     if (aes) aes->encrypt(buf, ptr, tell()-ptr+off);
-    if (fwrite(buf, 1, ptr, fp.get())!=ptr || writeFailed(fp.get()))
+    if (fwrite(buf, 1, ptr, fp.get())!=ptr || ferror(fp.get()))
       error("archive write failed");
     ptr=0;
   }
@@ -112,7 +112,7 @@ public:
   void seek(int64_t p, int whence) {
     if (fp) {
       flush();
-      if (fseeko(fp.get(), p, whence) || writeFailed(fp.get()))
+      if (fseeko(fp.get(), p, whence) || ferror(fp.get()))
         error("archive seek failed");
     }
     else if (whence==SEEK_SET) off=p;

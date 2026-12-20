@@ -1,6 +1,5 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "cli/arguments.h"
-#include "platform/encoding.h"
 #include "platform/threads.h"
 #include "platform/time.h"
 #include <charconv>
@@ -10,10 +9,6 @@ namespace zpaq {
 #define ZPAQ_VERSION "7.15"
 
 static const char* hashPassword(const char* text, PasswordHash& digest) {
-#ifndef unix
-  const auto original=windowsPasswordBytes(text);
-  text=original.c_str();
-#endif
   libzpaq::SHA256 sha256;
   for (const char* p=text; *p; ++p) sha256.put(*p);
   memcpy(digest.data(), sha256.result(), digest.size());

@@ -46,7 +46,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="zpaq-read-") as tmp:
         target = Path(tmp) / "zpaq"
         sources = [p for d in ("cli", "platform", "archive") for p in sorted((ROOT / "src" / d).glob("*.cpp"))]
-        subprocess.run(["clang++", "-std=c++23", "-Dunix", "-DNOJIT", "-O1", "-pthread", *flags,
+        subprocess.run(["clang++", "-std=c++23", "-DNOJIT", "-O1", "-pthread", *flags,
                         "-I.", "-Isrc", "-include", "tests/support/read_faults.h", *sources,
                         lib, "-o", target], cwd=ROOT, check=True)
         for method in ("00", "s0"):

@@ -25,7 +25,7 @@ int runCommand(int argc, const char** argv) {
   if (options.command=='a' && !options.files.empty()) {
     const string history=options.index ? options.index : subpart(options.archive, 1);
     if (exists(history)) {
-      updateLock.open(history.c_str(), RB);
+      updateLock.open(history.c_str(), "rb");
       if (!updateLock) ioerr(history.c_str());
       updateLock.lockForUpdate();
     }
@@ -42,7 +42,6 @@ int runCommand(int argc, const char** argv) {
     options.version=relative+history.versions.size()-1;
     printf("Version %1.0f\n", options.version+.0);
   }
-  initStreams();
   if (options.command=='a' && !options.files.empty()) return add(options, bool(updateLock));
   if (options.command=='x') return extract(options);
   if (options.command=='l') return list(options);

@@ -12,12 +12,11 @@ services using the ZPAQ level 2 format as described in
 http://mattmahoney.net/zpaq/
 
 Compile the application in C++23 mode, #include "libzpaq.h" and link
-with libzpaq.a (and advapi32.lib in Windows/VC++).
+with libzpaq.a.
 libzpaq recognizes the following options:
 
   -DDEBUG   Turn on assertion checks (slower).
   -DNOJIT   Don't assume x86-32 or x86-64 with SSE2 (slower).
-  -Dunix    Without -DNOJIT, assume Unix (Linux, Mac) rather than Windows.
 
 The application must provide an error handling function and derived
 implementations of two abstract classes, Reader and Writer,
@@ -141,7 +140,7 @@ BWT requires 4 times the block size in additional memory for both
 compression and decompression.
 
 N2 = 4..7 are the same as 0..3 except that a E8E9 transform is first applied
-to improve the compression of x86 code usually found .exe and .dll files.
+to improve the compression of x86 machine code.
 It scans the input block backward for 5 byte strings of the form
 {E8|E9 xx xx xx 00|FF} and adds the offset from the start of the
 block to the middle 3 bytes interpreted as a little-endian (LSB first)
@@ -843,7 +842,7 @@ Use at your own risk.
 #ifndef LIBZPAQ_H
 #define LIBZPAQ_H
 
-#if (defined(_MSVC_LANG) ? _MSVC_LANG : __cplusplus) <= 202002L
+#if __cplusplus <= 202002L
 #error "libzpaq requires C++23 or later"
 #else
 

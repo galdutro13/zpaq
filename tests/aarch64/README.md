@@ -194,7 +194,7 @@ diagnostic VM and COMP crossover, after `make CXX=clang++ jit-a64` run
 
 ```sh
 out=build/jit-a64/local/j1-n1
-clang++ -I. -Isrc -Dunix -DNOJIT -DZPAQ_JIT_A64 -DZPAQ_NATIVE_A64 \
+clang++ -I. -Isrc -DNOJIT -DZPAQ_JIT_A64 -DZPAQ_NATIVE_A64 \
   -O3 -march=native -std=c++23 -pthread -fno-access-control \
   tests/aarch64/ssa_bench.cpp "$out/libzpaq.a" -o "$out/ssa_bench"
 "$out/ssa_bench" > "$out/ssa.csv"

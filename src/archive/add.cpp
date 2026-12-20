@@ -3,14 +3,15 @@
 #include "archive/reader.h"
 #include "archive/selection.h"
 #include "archive/deduplication.h"
-#include "platform/encoding.h"
 #include "archive/io.h"
 #include "archive/journal.h"
 #include "archive/packing.h"
 #include "archive/compress_jobs.h"
 #include "platform/time.h"
+#include <cstdio>
 #include <filesystem>
 #include <optional>
+#include <unistd.h>
 
 namespace zpaq {
 
@@ -24,7 +25,7 @@ struct PendingAppend {
   void commit() noexcept { start=-1; }
   ~PendingAppend() {
     if (start<0 || !*path) return;
-    if (existing ? truncate(path, start)!=0 : !delete_file(path)) printerr(path);
+    if (existing ? truncate(path, start)!=0 : std::remove(path)!=0) perror(path);
   }
 };
 
@@ -32,7 +33,6 @@ struct PendingAppend {
 // restore overwritten history. Only a real rewind needs a sibling file.
 class Rewind {
   std::filesystem::path original, temporary;
-  string name;
 public:
   bool active() const noexcept { return !temporary.empty(); }
   ~Rewind() {
@@ -45,13 +45,9 @@ public:
 
   const char* prepare(const string& path, int64_t prefix) {
     namespace fs=std::filesystem;
-#ifdef unix
     original=fs::canonical(path);
-#else
-    original=fs::canonical(utow(path.c_str()));
-#endif
     if (fs::file_size(original)<=uint64_t(prefix)) return path.c_str();
-    FileHandle input(path.c_str(), RBPLUS);
+    FileHandle input(path.c_str(), "rb+");
     if (!input) ioerr(path.c_str());
     unsigned char nonce[16];
     libzpaq::random(reinterpret_cast<char*>(nonce), sizeof(nonce));
@@ -62,24 +58,19 @@ public:
       leaf+=hex[byte&15];
     }
     auto candidate=original.parent_path()/leaf;
-#ifdef unix
-    name=candidate.string();
-#else
-    name=wtou(candidate.c_str());
-#endif
-    FileHandle output(name.c_str(), WBEXCL);
-    if (!output) ioerr(name.c_str());
+    FileHandle output(candidate.c_str(), "wbx");
+    if (!output) ioerr(candidate.c_str());
     temporary=std::move(candidate);
     fs::permissions(temporary, fs::status(original).permissions());
     char buffer[65536];
     while (prefix>0) {
       const size_t n=std::min<int64_t>(sizeof(buffer), prefix);
       if (fread(buffer, 1, n, input.get())!=n) ioerr(path.c_str());
-      if (fwrite(buffer, 1, n, output.get())!=n || writeFailed(output.get())) ioerr(name.c_str());
+      if (fwrite(buffer, 1, n, output.get())!=n || ferror(output.get())) ioerr(temporary.c_str());
       prefix-=n;
     }
-    if (!output.reset()) ioerr(name.c_str());
-    return name.c_str();
+    if (!output.reset()) ioerr(temporary.c_str());
+    return temporary.c_str();
   }
 
   void publish() {
@@ -202,9 +193,7 @@ static int writeIndex(const Options& options, ArchiveState& state, Update& updat
       is.write(p->first.c_str(), strlen(p->first.c_str()));
       is.put(0);
       if (options.summary<=0) {
-        printf("- ");
-        printUTF8(p->first.c_str());
-        printf("\n");
+        printf("- %s\n", p->first.c_str());
       }
       ++removed;
       if (is.size()>16000) {
@@ -227,13 +216,8 @@ static int writeIndex(const Options& options, ArchiveState& state, Update& updat
          || a->second.size!=p->second.size  // size change
          || (p->second.data && a->second.ptr!=p->second.ptr))) { // content
         if (options.summary<=0 && p->second.data==0) {  // not compressed?
-          if (a==state.entries.end() || a->second.date==0) printf("+ ");
-          else printf("# ");
-          printUTF8(p->first.c_str());
-          if (filename!=p->first) {
-            printf(" -> ");
-            printUTF8(filename.c_str());
-          }
+          printf("%c %s", a==state.entries.end() || !a->second.date ? '+' : '#', p->first.c_str());
+          if (filename!=p->first) printf(" -> %s", filename.c_str());
           printf("\n");
         }
         ++added;
@@ -263,7 +247,7 @@ int add(Options& options, bool existingHistory) try {
 
   Update update;
   // Read archive or index into fragments, entries, versions.
-  const bool archive_exists=exists(subpart(options.archive, 1).c_str());
+  const bool archive_exists=exists(subpart(options.archive, 1));
   string arcname=options.archive;  // input archive name
   if (options.index) arcname=options.index;
   int64_t header_pos=0;
@@ -285,13 +269,12 @@ int add(Options& options, bool existingHistory) try {
     header_pos=32*(options.password && offset==0);
     arcname=subpart(options.archive, state.versions.size());
     if (multipart && arcname==part0) error("too many archive parts");
-    if (exists(arcname.c_str())) {
-      printUTF8(arcname.c_str(), stderr);
-      fprintf(stderr, ": archive exists\n");
+    if (exists(arcname)) {
+      fprintf(stderr, "%s: archive exists\n", arcname.c_str());
       error("archive exists");
     }
     if (options.password) {  // derive archive salt from index
-      FileHandle fp(options.index, RB);
+      FileHandle fp(options.index, "rb");
       if (fp) {
         if (fread(salt, 1, 32, fp.get())!=32) error("cannot read salt from index");
         salt[0]^='7'^'z';
@@ -306,7 +289,7 @@ int add(Options& options, bool existingHistory) try {
       for (int i=1;; ++i) {
         string partname=subpart(options.archive, i);
         if (partname==part0) error("too many archive parts");
-        FileHandle fp(partname.c_str(), RB);
+        FileHandle fp(partname.c_str(), "rb");
         if (!fp) break;
         ++parts;
         if (fseeko(fp.get(), 0, SEEK_END)) ioerr(partname.c_str());
@@ -318,7 +301,7 @@ int add(Options& options, bool existingHistory) try {
       if (offset!=header_pos) error("incomplete multipart archive");
       header_pos=32*(options.password && parts==0);
       arcname=subpart(options.archive, parts+1);
-      if (exists(arcname.c_str())) error("part exists");
+      if (exists(arcname)) error("part exists");
     }
 
     // Get salt from first part if it exists
@@ -333,16 +316,14 @@ int add(Options& options, bool existingHistory) try {
       }
     }
   }
-  if (exists(arcname.c_str())) printf("Updating ");
-  else printf("Creating ");
-  printUTF8(arcname.c_str());
-  printf(" at offset %1.0f + %1.0f\n", double(header_pos), double(offset));
+  printf("%s %s at offset %1.0f + %1.0f\n", exists(arcname) ? "Updating" : "Creating",
+         arcname.c_str(), double(header_pos), double(offset));
 
   configureCompression(options, state, update);
   selectChanges(options, state, update);
 
   // Test for reliable access to archive
-  if (archive_exists!=exists(subpart(options.archive, 1).c_str()))
+  if (archive_exists!=exists(subpart(options.archive, 1)))
     error("archive access is intermittent");
 
   if (options.method[0]!='s' && state.versions.back().lastdate>=29991231235959LL)
@@ -455,10 +436,8 @@ int add(Options& options, bool existingHistory) try {
         if (truncate(data.path, archive_end)) ioerr(options.archive.c_str());
       }
       else if (archive_end==0) {
-        if (delete_file(arcname.c_str())) {
-          printf("deleted ");
-          printUTF8(arcname.c_str());
-          printf("\n");
+        if (std::remove(arcname.c_str())==0) {
+          printf("deleted %s\n", arcname.c_str());
         }
         else if (!arcname.empty()) ioerr(arcname.c_str());
       }

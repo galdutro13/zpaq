@@ -7,10 +7,12 @@
 #include "common/byte_order.h"
 #include "libzpaq/config.h"
 #include "platform/time.h"
-#include "platform/utf16.h"
 #include "platform/threads.h"
 #include <atomic>
+#include <cerrno>
 #include <chrono>
+#include <cstdio>
+#include <fcntl.h>
 #include <future>
 #include <iterator>
 #include <thread>
@@ -39,37 +41,6 @@ concept Loadable = requires(const char* p) {
 
 static_assert(Loadable<uint16_t> && Loadable<uint32_t> && Loadable<uint64_t>);
 static_assert(!Loadable<bool> && !Loadable<int32_t> && !Loadable<uint8_t>);
-
-static void windowsNames() {
-  // Verify each direction independently. An incorrect six-byte encoding
-  // also round-trips when the same codec is used at both ends.
-  using Unit = zpaq::Utf16Char;
-  using Wide = std::basic_string<Unit>;
-  const Wide name{'a', '\\', 0xe7, 0x4e2d, 0xd83d, 0xde00, '.', 'z'};
-  const char* bytes = "a/\xc3\xa7\xe4\xb8\xad\xf0\x9f\x98\x80.z";
-  CHECK(wtou(name.c_str()) == bytes);
-  CHECK(utow(bytes) == name);
-  auto console = name;
-  console[1] = '/';
-  CHECK(utow(bytes, '/') == console);
-  // Windows archives written by 7.15 encoded each surrogate separately.
-  CHECK(utow("\xed\xa0\xbd\xed\xb8\x80") == Wide({0xd83d, 0xde00}));
-  const string old = "a/\xc3\xa7\xe4\xb8\xad\xed\xa0\xbd\xed\xb8\x80.z";
-  CHECK(windowsPasswordBytes(bytes) == old);
-  auto legacy = old + old + "\xed\x95\x9c";
-  normalizeWindowsName(legacy);
-  CHECK(legacy == string(bytes) + bytes + "\xed\x95\x9c");
-  normalizeWindowsName(legacy);
-  CHECK(legacy == string(bytes) + bytes + "\xed\x95\x9c");
-  const Wide limits{0xd800, 0xdc00, 0xdbff, 0xdfff};
-  const char* edges = "\xf0\x90\x80\x80\xf4\x8f\xbf\xbf";
-  CHECK(wtou(limits.c_str()) == edges);
-  CHECK(utow(edges) == limits);
-  CHECK(utow("a\xf0\x9f\x98\x80.txt") != utow("a.txt"));
-  CHECK(utow("a\xf0\x9f\x98") == Wide(1, 'a'));
-  CHECK(utow("\xf0\x8f\xbf\xbf\xf4\x90\x80\x80").empty());
-  CHECK(utow(nullptr).empty() && wtou(nullptr).empty());
-}
 
 static void unalignedWords() {
   using zpaq_detail::loadWord;
@@ -213,27 +184,27 @@ static void interruptedProducer() {
 
 static void replacementModes(const string& directory) {
   const string path = directory + "/replacement";
-  for (auto mode : {WB, WBPLUS}) {
-    FileHandle file(path.c_str(), WBEXCL);
+  for (auto mode : {"wb", "wb+"}) {
+    FileHandle file(path.c_str(), "wbx");
     CHECK(file && fwrite("longer", 1, 6, file.get()) == 6 && file.reset());
-    CHECK(!FileHandle(path.c_str(), WBEXCL));
-    file.open(path.c_str(), RBPLUS);
+    CHECK(!FileHandle(path.c_str(), "wbx"));
+    file.open(path.c_str(), "rb+");
     CHECK(file && !fseeko(file.get(), 0, SEEK_END) && ftello(file.get()) == 6);
     CHECK(file.reset());
     file.open(path.c_str(), mode);
     CHECK(file && !fseeko(file.get(), 0, SEEK_END) && ftello(file.get()) == 0);
     CHECK(fwrite("new", 1, 3, file.get()) == 3 && file.reset());
-    file.open(path.c_str(), RB);
+    file.open(path.c_str(), "rb");
     char data[6];
     CHECK(file && fread(data, 1, sizeof(data), file.get()) == 3);
     CHECK(!memcmp(data, "new", 3) && file.reset());
-    CHECK(delete_file(path.c_str()));
+    CHECK(std::remove(path.c_str()) == 0);
   }
 }
 
 static void ownership(const string& directory) {
   const string path = directory + "/output";
-  FileHandle missing(path.c_str(), RB);
+  FileHandle missing(path.c_str(), "rb");
   CHECK(!missing);
   struct Interrupted {};
   try {
@@ -256,23 +227,18 @@ static void ownership(const string& directory) {
     output.close();
     CHECK(!output.isopen());
   }
-  FileHandle f(path.c_str(), RB);
+  FileHandle f(path.c_str(), "rb");
   char content[2];
   CHECK(f && fread(content, 1, 2, f.get()) == 2 && !memcmp(content, "ac", 2));
-  FP raw = f.release();
-  CHECK(!f);
-  f.reset();
-  CHECK(fclose(raw) == 0);
-#ifdef unix
+  CHECK(f.reset() && !f && f.reset());
   int descriptor = -1;
   try {
-    FileHandle handle(path.c_str(), RB);
+    FileHandle handle(path.c_str(), "rb");
     descriptor = fileno(handle.get());
     throw Interrupted();
   }
   catch (const Interrupted&) {}
   CHECK(descriptor >= 0 && fcntl(descriptor, F_GETFD) == -1 && errno == EBADF);
-#endif
 }
 
 static void bufferedOutput(const string& directory) {
@@ -341,7 +307,7 @@ static void readerKeys(const string& directory) {
 static void partBoundaries(const string& directory) {
   const auto parts=directory+"/part-??.dat";
   const auto write=[&](int i, const char* bytes) {
-    FileHandle f(subpart(parts, i).c_str(), WB);
+    FileHandle f(subpart(parts, i).c_str(), "wb");
     CHECK(f && fwrite(bytes, 1, strlen(bytes), f.get())==strlen(bytes));
   };
   write(1, "");
@@ -407,13 +373,7 @@ static bool recursiveMatch(std::string_view pattern, std::string_view name) {
            (!name.empty() && recursiveMatch(pattern, name.substr(1)));
   if (name.empty()) return false;
   if (first=='/' && name.front()=='/' && pattern.size()==1) return true;
-  const auto fold=[](char c) {
-#ifndef unix
-    if (c>='A' && c<='Z') return char(c-'A'+'a');
-#endif
-    return c;
-  };
-  return (first=='?' || fold(first)==fold(name.front())) &&
+  return (first=='?' || first==name.front()) &&
          recursiveMatch(pattern.substr(1), name.substr(1));
 }
 
@@ -572,6 +532,18 @@ static void indexRecords() {
   CHECK(state.versions.back().deletes == 1);
   CHECK(!state.entries.at("entry").date && state.entries.at("entry").ptr.empty());
 
+  // Repacking an old index must preserve every byte of its five-byte flags.
+  begin("legacy");
+  puti<4>(block, 5);
+  puti<5>(block, 'w' | (0x80000021LL << 8));
+  puti<4>(block, 1);
+  puti<4>(block, 42);
+  read();
+  StringBuffer repacked;
+  const auto& legacy = state.entries.at("legacy");
+  appendEntry(repacked, "legacy", legacy, legacy.ptr);
+  CHECK(repacked.size() == block.size() && !memcmp(repacked.c_str(), block.c_str(), block.size()));
+
   options.all = 4;
   options.noattributes = true;
   options.notfiles.push_back("0001/skip");
@@ -669,7 +641,6 @@ int main(int argc, char** argv) {
     readerKeys(argv[1]);
     partBoundaries(argv[1]);
     bufferedOutput(argv[1]);
-    windowsNames();
     unalignedWords();
     journalWidths();
     defaults();

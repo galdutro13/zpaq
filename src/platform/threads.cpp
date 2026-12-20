@@ -1,12 +1,16 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "platform/threads.h"
+#include <sys/types.h>
+#include <sys/param.h>
+#ifdef BSD
+#include <sys/sysctl.h>
+#endif
 
 namespace zpaq {
 
 // Guess number of cores. In 32 bit mode, max is 2.
 int numberOfProcessors() {
   int rc=0;  // result
-#ifdef unix
 #ifdef BSD  // BSD or Mac OS/X
   size_t rclen=sizeof(rc);
   int mib[2]={CTL_HW, HW_NCPU};
@@ -32,12 +36,6 @@ int numberOfProcessors() {
     }
   }
   fclose(in);
-#endif
-#else
-
-  // In Windows return %NUMBER_OF_PROCESSORS%
-  const char* p=getenv("NUMBER_OF_PROCESSORS");
-  if (p) rc=atoi(p);
 #endif
   if (rc<1) rc=1;
   if (sizeof(char*)==4 && rc>2) rc=2;

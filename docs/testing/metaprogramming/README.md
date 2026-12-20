@@ -130,7 +130,7 @@ O aumento de 244 bytes nas instruções de `transforms.o` foi parcialmente compe
 | libzpaq | 3.011/3.248 (92,70%) | 1.699/2.034 (83,53%) | 218/219 (99,54%) |
 | Cabeçalhos comuns | 35/35 (100%) | 11/12 (91,67%) | 9/9 (100%) |
 
-Os resultados se limitam ao Mac testado. Os caminhos de Windows, Linux e JIT x86 não tiveram validação de execução nesta etapa.
+Os resultados se limitam ao Mac testado. O Linux e o JIT x86 não tiveram validação de execução nesta etapa.
 
 ## Reprodução
 

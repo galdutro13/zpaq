@@ -1,7 +1,7 @@
 zpaq715.zip, Aug. 17, 2016.
 
 zpaq is a journaling archiver optimized for user-level incremental
-backup of directory trees in Windows and *nix. It supports AES-256
+backup of directory trees on Unix-like systems. It supports AES-256
 encryption, 5 multi-threaded compression levels, and content-aware
 file fragment level deduplication. For backups it adds only files
 whose date has changed, and keeps both old and new versions. You can roll
@@ -34,10 +34,10 @@ manual requires pod2man. The executable and static library can also be
 built individually with make zpaq or make libzpaq.a. Run make install to
 install the executable and manual. PREFIX and DESTDIR are supported.
 
-The Makefile targets Unix-like systems and selects -DNOJIT for non-x86
-compiler targets. Use make clean before changing compiler or flags.
-The tested configuration is macOS arm64 with Apple Clang and -DNOJIT.
-Windows, Linux and the x86 JIT have no runtime validation in this cycle.
+The command line tool uses POSIX file operations, flock and /dev/urandom.
+The Makefile selects -DNOJIT for non-x86 compiler targets. Use make clean
+before changing compiler or flags. On Linux with Clang and libc++, use
+make CXX="clang++ -stdlib=libc++".
 
 The optional Apple arm64 backend has an independent build target.
 On a native Mac use make CXX=clang++ jit-a64 to build the application
@@ -68,18 +68,15 @@ protocol and results are in docs/testing/cpp23/README.md.
 
 Options have the following meanings:
 
--Dunix   = select Unix or Linux target in zpaq and libzpaq. The default is
-           Windows. Most Linux compilers automatically define unix.
 -DDEBUG  = turn on run time checks.
 -DNOJIT  = turn off run time optimization of ZPAQL to 32 or 64 bit x86
            in libzpaq. Use this for a non-x86 processor, or old
            processors not supporting SSE2 (mostly before 2001).
--pthread = link to pthread library (required in unix/Linux).
+-pthread = enable POSIX thread support during compilation and linking.
 
 General options:
 
--O3 or /O2   = optimize for speed.
-/EHsc        = enable C++ exception handling (VC++).
+-O3          = optimize for speed.
 -s           = strip debugging symbols. (Some compilers ignore this).
 -m32 or -m64 = select a 32 or 64 bit executable.
 -msse2       = assume x86 SSE2 support (minimum level without -DNOJIT).

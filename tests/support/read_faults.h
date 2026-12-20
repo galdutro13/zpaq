@@ -1,6 +1,7 @@
 // Inject a real stdio error in a single synthetic input on macOS/BSD.
 #pragma once
 #include "platform/system.h"
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 

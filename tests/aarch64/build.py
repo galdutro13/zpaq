@@ -22,7 +22,7 @@ VARIANTS = {
 }
 ENV = dict(LC_ALL="C", TZ="UTC", SOURCE_DATE_EPOCH="1797595200")
 FLAGS = ["-O3", "-march=native"]
-BENCH = ["clang++", "-I.", "-Isrc", "-Dunix", "-DNOJIT", *FLAGS, "-std=c++23", "-pthread"]
+BENCH = ["clang++", "-I.", "-Isrc", "-DNOJIT", *FLAGS, "-std=c++23", "-pthread"]
 
 
 def output(*args):

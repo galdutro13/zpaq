@@ -62,7 +62,7 @@ PY
 obj=build/release/src
 for variant in original invariant candidate
 do
-  clang++ -O3 -march=native -std=c++23 -Dunix -DNOJIT -I. -Isrc -pthread \
+  clang++ -O3 -march=native -std=c++23 -DNOJIT -I. -Isrc -pthread \
     "$work/tests/benchmarks/operations.cpp" "$obj"/platform/*.o \
     "$obj"/archive/journal.o "$obj"/archive/io.o "$obj"/archive/selection.o \
     "$work/$variant/libzpaq.a" -o "$work/$variant/operations"

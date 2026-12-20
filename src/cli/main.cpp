@@ -1,6 +1,5 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "cli/commands.h"
-#include "platform/encoding.h"
 #include "platform/time.h"
 
 // Handle errors in libzpaq and elsewhere
@@ -11,26 +10,7 @@ void libzpaq::error(const char* msg) {
 
 using namespace zpaq;
 
-// Convert argv to UTF-8 and replace \ with /
-#ifdef unix
 int main(int argc, const char** argv) {
-#else
-#ifdef _MSC_VER
-int wmain(int argc, LPWSTR* argw) {
-#else
-int main() {
-  int argc=0;
-  LPWSTR* argw=CommandLineToArgvW(GetCommandLine(), &argc);
-#endif
-  vector<string> args(argc);
-  libzpaq::Array<const char*> argp(argc);
-  for (int i=0; i<argc; ++i) {
-    args[i]=wtou(argw[i]);
-    argp[i]=args[i].c_str();
-  }
-  const char** argv=&argp[0];
-#endif
-
   global_start=mtime();  // get start time
   int errorcode=0;
   try {

@@ -13,8 +13,8 @@ BASE = "855cd22c45735d4ce3144ad4dc1237791a074282"
 CPP23 = "53b77318d37db748c9df0b4f08b537d1dcd0338b"
 PERF = "53a9dab446d03aaab912a85af325a810d3d852f4"
 SOURCES = ("Makefile", "libzpaq.h", "src", "third_party")
-FLAGS = "-O3 -march=native"
-PLATFORM = "-Dunix -DNOJIT"
+# Keep the benchmark on the interpreter even when the host defaults to x86 JIT.
+FLAGS = "-O3 -march=native -DNOJIT"
 STANDARDS = {"A": "c++14", "B": "c++23", "C": "c++23"}
 COMPARISONS = {"standard": "AB", "code": "BC", "total": "AC", "meta": "BC", "perf": "BC"}
 
@@ -45,7 +45,7 @@ def environment(reference):
     return dict(system=platform.platform(), cpu=output("sysctl", "-n", "machdep.cpu.brand_string"),
                 model=output("sysctl", "-n", "hw.model"),
                 cores=os.cpu_count(), ram=output("sysctl", "-n", "hw.memsize"),
-                compiler=output("clang++", "--version"), flags=FLAGS + " " + PLATFORM + " -pthread",
+                compiler=output("clang++", "--version"), flags=FLAGS + " -pthread",
                 locale=os.environ["LC_ALL"], timezone=os.environ["TZ"],
                 source_date_epoch=os.environ.get("SOURCE_DATE_EPOCH"),
                 load=os.getloadavg(), power=power_source(),
@@ -89,12 +89,12 @@ def build(folder, variant, log, reference, operations=False):
         print(*cmd, file=log, flush=True)
         subprocess.run(cmd, cwd=folder, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
 
-    run("make", "-j4", "CXX=clang++", f"CXXFLAGS={FLAGS}", f"PLATFORM_FLAGS={PLATFORM}",
+    run("make", "-j4", "CXX=clang++", f"CXXFLAGS={FLAGS}",
         f"CXXSTD=-std={standard}", "CPPFLAGS=", "LDFLAGS=", "zpaq")
     obj = folder / "build/release/src"
 
     def benchmark(program, source, *extra):
-        run("clang++", *FLAGS.split(), f"-std={standard}", *PLATFORM.split(), "-I.", "-Isrc", "-pthread", *extra,
+        run("clang++", *FLAGS.split(), f"-std={standard}", "-I.", "-Isrc", "-pthread", *extra,
             ROOT / "tests/benchmarks" / source, *sorted((obj / "platform").glob("*.o")),
             *(obj / "archive" / (name + ".o") for name in ("journal", "io", "selection")),
             "libzpaq.a", "-o", program)

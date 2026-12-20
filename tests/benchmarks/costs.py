@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from build import CPP23, FLAGS, PLATFORM, ROOT, environment, power_source, sha, source_hash, stage
+from build import CPP23, FLAGS, ROOT, environment, power_source, sha, source_hash, stage
 
 
 def timed(command, cwd, units=None):
@@ -36,8 +36,8 @@ def main():
     for key in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL"):
         os.environ.pop(key, None)
     make = ["make", "-j4", "CXX=clang++", "CXXSTD=-std=c++23", f"CXXFLAGS={FLAGS}",
-            f"PLATFORM_FLAGS={PLATFORM}", "CPPFLAGS=", "LDFLAGS=", "zpaq"]
-    consumer = ["clang++", "-I.", "-std=c++23", *PLATFORM.split(), *FLAGS.split(),
+            "CPPFLAGS=", "LDFLAGS=", "zpaq"]
+    consumer = ["clang++", "-I.", "-std=c++23", *FLAGS.split(),
                 "-pthread", "-c", ROOT / "tests/contract/library.cpp", "-o", "consumer.o"]
     report = dict(environment(CPP23), samples=[], standard="c++23", jobs=4, control=args.control,
                   consumer_sha256=sha(ROOT / "tests/contract/library.cpp"),
@@ -48,8 +48,9 @@ def main():
         left = stage(a, "B", CPP23)
         candidate = stage(root / "candidate" if args.control else b, "C", CPP23)
         right = stage(b, "B", CPP23) if args.control else candidate
-        units = sorted(p for p in candidate if p.endswith(".cpp"))
-        files = [p for p in units if left.get(p) != candidate[p]]
+        # Each tree has its own source list. Only shared units can be forced on both sides.
+        files = sorted(p for p in left.keys() & candidate.keys()
+                       if p.endswith(".cpp") and left[p] != candidate[p])
         report["changed_units"] = files
         # Force the same units on both sides even on coarse timestamp filesystems.
         rebuild = make[:-1] + ["-W" + p for p in files] + ["zpaq"]
@@ -57,6 +58,7 @@ def main():
         for i in range(7):
             for folder in ((a, b) if i % 2 else (b, a)):
                 subprocess.run(["make", "clean"], cwd=folder, check=True, stdout=subprocess.DEVNULL)
+                units = sorted(p for p in (left if folder == a else right) if p.endswith(".cpp"))
                 clean = timed(make, folder, units)
                 incremental = timed(rebuild, folder, files)
                 external = timed(consumer, folder)

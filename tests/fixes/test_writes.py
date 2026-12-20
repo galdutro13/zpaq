@@ -1,17 +1,13 @@
 """Use a per-child file size limit to exercise real I/O failures."""
 import os
 import random
+import resource
 import signal
 import subprocess
-import unittest
 from support.case import ArchiveCase
 from support.normalization import STAMP
 
-if os.name == "posix":
-    import resource
 
-
-@unittest.skipUnless(os.name == "posix", "POSIX process limits")
 class Writes(ArchiveCase):
     def limited(self, *args, limit=8192, expected=2):
         def restrict():

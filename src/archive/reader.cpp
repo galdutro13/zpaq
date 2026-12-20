@@ -2,7 +2,6 @@
 #include "archive/reader.h"
 #include "archive/io.h"
 #include "archive/selection.h"
-#include "platform/encoding.h"
 #include "platform/time.h"
 #include <charconv>
 #include "common/byte_order.h"
@@ -140,16 +139,8 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
     bytes=bytes.subspan(len+1);
     string name;
     if (options.all)
-      name=append_path(itos(state.versions.size()-1, options.all), string(prefix.data(), len));
-    const char* selectedName=options.all ? name.c_str() : prefix.data();
-#ifndef unix
-    if (prefix.substr(0, len).find('\xed')!=std::string_view::npos) {
-      if (!options.all) name.assign(prefix.data(), len);
-      normalizeWindowsName(name);
-      selectedName=name.c_str();
-    }
-#endif
-    const bool selected=isSelected(options, selectedName, renamed);
+      name=append_path(itos(state.versions.size()-1, options.all), prefix.substr(0, len));
+    const bool selected=isSelected(options, options.all ? name.c_str() : prefix.data(), renamed);
     if (entry.date) {
       ++fileCount;
       if (auto result=readMetadata(bytes, entry, selected, options.noattributes); !result) {
@@ -160,7 +151,7 @@ void readIndex(const Options& options, ArchiveState& state, const StringBuffer& 
     if (!selected) continue;
     // Construct at the final length. Growing an empty string can reserve
     // extra capacity for every path retained by the map.
-    if (selectedName==prefix.data()) name=string(prefix.data(), len);
+    if (!options.all) name=string(prefix.data(), len);
     // A renamed prefix can change key order. Only use an insertion hint
     // while the selected records in this block follow the same direction.
     if (order!=Order::unordered && last!=state.entries.end()) {
@@ -191,13 +182,12 @@ int64_t readArchive(const Options& options, ArchiveState& state,
   if (!in.isopen()) {
     if (options.command!='a') {
       fflush(stdout);
-      printUTF8(arc, stderr);
-      fprintf(stderr, " not found.\n");
+      fprintf(stderr, "%s not found.\n", arc);
       if (errors) ++*errors;
     }
     return 0;
   }
-  printUTF8(arc);
+  fputs(arc, stdout);
   if (options.version==DEFAULT_VERSION) printf(": ");
   else printf(" -until %1.0f: ", options.version+0.0);
   fflush(stdout);
@@ -240,13 +230,10 @@ int64_t readArchive(const Options& options, ArchiveState& state,
         int segs=0;  // segments in block
         bool skip=false;  // skip decompression?
         while (d.findFilename(&filename)) {
-          if (filename.s.size()) {
-            for (unsigned i=0; i<filename.s.size(); ++i)
-              if (filename.s[i]=='\\') filename.s[i]='/';
+          if (!filename.s.empty()) {
+            // Legacy streaming headers may use either separator.
+            std::replace(filename.s.begin(), filename.s.end(), '\\', '/');
             lastfile=filename.s.c_str();
-#ifndef unix
-            normalizeWindowsName(lastfile);
-#endif
           }
           comment.s="";
           d.readComment(&comment);

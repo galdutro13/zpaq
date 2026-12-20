@@ -64,4 +64,4 @@ Os resultados locais ficam em `build/coverage`, `build/coverage-reference` e `bu
 - Um consumidor compilado com o cabeçalho de 9ab539f foi ligado à nova biblioteca e executado com sucesso. O teste cobre compatibilidade de uso da API neste ambiente. A única diferença em `libzpaq.h` é uma linha de documentação.
 - Uma instalação de teste com `DESTDIR` temporário confirmou os bytes e os modos 0755 do executável e 0644 do manual. O corpo de divsufsort e seu aviso de licença foram conferidos byte a byte com o trecho de 9ab539f.
 - Uma compilação adicional com `-Wall -Wextra` reencontrou o aviso de subtração de ponteiro nulo no cálculo de alinhamento em `libzpaq.h` e parâmetros não usados. Esses avisos também ocorrem no código original. O cálculo foi preservado.
-- Windows, Linux e execução JIT x86 permanecem sem validação de execução. Os testes concorrentes verificam resultados e término nos cenários especificados. Não esgotam todos os escalonamentos possíveis.
+- A campanha histórica não incluiu Linux nem o JIT x86. Os testes concorrentes verificam resultados e término nos cenários especificados. Não esgotam todos os escalonamentos possíveis.

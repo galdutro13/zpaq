@@ -3,7 +3,6 @@
 #include "archive/io.h"
 #include "archive/selection.h"
 #include "archive/progress.h"
-#include "platform/encoding.h"
 #include <bit>
 #include <new>
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_INDEXED)
@@ -174,6 +173,27 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
 
       // Look for pointers to this block
       const vector<unsigned>& ptr=p->second.ptr;
+      // Verification needs the number and size of all references, including
+      // repeats, but no output paths, seeks or per-write progress locks.
+      if (job.options.dotest) {
+        unsigned count=0;
+        int64_t bytes=0;
+        for (unsigned id : ptr) {
+          if (id<b.start || id>=b.start+b.extracted) continue;
+          ++count;
+          bytes+=job.state.fragments[id].usize;
+        }
+        if (count) {
+          std::lock_guard<std::mutex> guard(job.mutex);
+          if (!p->second.data && job.options.summary<=0) {
+            print_progress(job.total_size, job.total_done, job.options.summary);
+            printf("> %s\n", renamePath(job.options, p->first).c_str());
+          }
+          p->second.data+=count;
+          job.total_done+=bytes;
+        }
+        continue;
+      }
       int64_t offset=0;  // write offset
       int64_t position=-1;  // unknown if resuming an open file from another block
       for (unsigned j=0; j<ptr.size(); ++j) {
@@ -190,7 +210,7 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
             assert(job.lastdt->second.data
                    <int64_t(job.lastdt->second.ptr.size()));
             if (!job.outf.reset()) {
-              printerr(job.lastdt->first.c_str());
+              perror(job.lastdt->first.c_str());
               // At least the last buffered fragment was not committed.
               --job.lastdt->second.data;
             }
@@ -203,36 +223,22 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
           string filename=renamePath(job.options, p->first);
           assert(!job.outf);
           if (p->second.data==0) {
-            if (!job.options.dotest && !makepath(filename)) break;
+            if (!makepath(filename)) break;
             if (job.options.summary<=0) {
               std::lock_guard<std::mutex> guard(job.mutex);
               print_progress(job.total_size, job.total_done, job.options.summary);
-              printf("> ");
-              printUTF8(filename.c_str());
-              printf("\n");
+              printf("> %s\n", filename.c_str());
             }
-            if (!job.options.dotest) {
-              job.outf.open(filename.c_str(), WB);
-              if (!job.outf) {
-                std::lock_guard<std::mutex> guard(job.mutex);
-                printerr(filename.c_str());
-              }
-#ifndef unix
-              else if ((p->second.attr&0x200ff)==0x20000+'w') {  // sparse?
-                DWORD br=0;
-                if (!DeviceIoControl(job.outf.get(), FSCTL_SET_SPARSE,
-                    NULL, 0, NULL, 0, &br, NULL))  // set sparse attribute
-                  printerr(filename.c_str());
-              }
-#endif
+            job.outf.open(filename.c_str(), "wb");
+            if (!job.outf) {
+              std::lock_guard<std::mutex> guard(job.mutex);
+              perror(filename.c_str());
             }
           }
-          else if (!job.options.dotest)
-            job.outf.open(filename.c_str(), RBPLUS);  // update existing file
-          if (!job.options.dotest && !job.outf) break;  // skip errors
+          else job.outf.open(filename.c_str(), "rb+");  // update existing file
+          if (!job.outf) break;
           job.lastdt=p;
-          position=0;  // both WB and RBPLUS open at the beginning
-          assert(job.options.dotest || job.outf);
+          position=0;  // both modes open at the beginning
         }
         assert(job.lastdt==p);
 
@@ -251,34 +257,32 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
           usize+=job.state.fragments[ptr[++j]].usize;
         }
         assert(usize<=0x7fffffff);
-        if (!job.options.dotest) {
-          // The checksum pass validated all lengths before any write.
-          // Fall back to summation if there is no auxiliary table.
-          uint64_t q=0;
-          if (offsets) q=offsets[first-b.start];
-          else {
-            for (unsigned k=b.start; k<first; ++k)
-              q+=job.state.fragments[k].usize;
-          }
-          assert(q+usize<=out.size());
+        // The checksum pass validated all lengths before any write.
+        // Fall back to summation if there is no auxiliary table.
+        uint64_t q=0;
+        if (offsets) q=offsets[first-b.start];
+        else {
+          for (unsigned k=b.start; k<first; ++k)
+            q+=job.state.fragments[k].usize;
+        }
+        assert(q+usize<=out.size());
 
-          // Skip all-zero ranges except the final one, which sets the size.
-          uint64_t nz=q;
-          if (j+1<ptr.size())
-            while (nz<q+usize && out.c_str()[nz]==0) ++nz;
-          if (nz<q+usize || j+1==ptr.size()) {
-            // Consecutive output ranges need no seek (which flushes stdio).
-            // A hole or unsuccessful write requires an explicit reposition.
-            const bool positioned=position==offset || fseeko(job.outf.get(), offset, SEEK_SET)==0;
-            if (!positioned || fwrite(out.c_str()+q, 1, usize, job.outf.get())!=usize
-                || writeFailed(job.outf.get())) {
-              printerr(renamePath(job.options, p->first).c_str());
-              job.outf.reset();
-              job.lastdt=job.state.entries.end();
-              break;
-            }
-            position=offset+int64_t(usize);
+        // Skip all-zero ranges except the final one, which sets the size.
+        uint64_t nz=q;
+        if (j+1<ptr.size())
+          while (nz<q+usize && out.c_str()[nz]==0) ++nz;
+        if (nz<q+usize || j+1==ptr.size()) {
+          // Consecutive output ranges need no seek (which flushes stdio).
+          // A hole or unsuccessful write requires an explicit reposition.
+          const bool positioned=position==offset || fseeko(job.outf.get(), offset, SEEK_SET)==0;
+          if (!positioned || fwrite(out.c_str()+q, 1, usize, job.outf.get())!=usize
+              || ferror(job.outf.get())) {
+            perror(renamePath(job.options, p->first).c_str());
+            job.outf.reset();
+            job.lastdt=job.state.entries.end();
+            break;
           }
+          position=offset+int64_t(usize);
         }
         p->second.data+=j-begin+1;
         assert(p->second.data<=int64_t(ptr.size()));
@@ -289,22 +293,16 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
         }
 
         // Close file. If this is the last fragment then set date and attr.
-        // Do not set read-only attribute in Windows yet.
         if (p->second.data==int64_t(ptr.size())) {
           assert(p->second.date);
           assert(job.lastdt!=job.state.entries.end());
-          assert(job.options.dotest || job.outf);
-          if (!job.options.dotest) {
-            assert(job.outf);
-            string fn=renamePath(job.options, p->first);
-            int64_t attr=p->second.attr;
-            int64_t date=p->second.date;
-            if ((p->second.attr&0x1ff)=='w'+256) attr=0;  // read-only?
-            if (!close(fn.c_str(), date, attr, job.outf.release())) {
-              printerr(fn.c_str());
-              p->second.data-=j-begin+1;
-            }
+          assert(job.outf);
+          string fn=renamePath(job.options, p->first);
+          if (!job.outf.reset()) {
+            perror(fn.c_str());
+            p->second.data-=j-begin+1;
           }
+          else restoreMetadata(fn.c_str(), p->second.date, p->second.attr);
           job.lastdt=job.state.entries.end();
         }
       } // end for j

@@ -251,4 +251,4 @@ Os [resultados de C++14](../cpp14/README.md) pertencem a uma campanha anterior, 
 
 ## Alcance da validação
 
-A execução cobre macOS ARM64 com `-DNOJIT`. Windows, Linux e o JIT x86 permanecem sem validação de execução neste ciclo. Os resultados de desempenho são específicos do equipamento, do compilador, das entradas e da configuração. As verificações de concorrência cobrem as intercalações observadas. A compatibilidade com o cabeçalho histórico foi exercitada neste ambiente e não constitui garantia de ABI entre compiladores.
+A execução cobre macOS ARM64 com `-DNOJIT`. Linux e o JIT x86 permanecem sem validação de execução neste ciclo. Os resultados de desempenho são específicos do equipamento, do compilador, das entradas e da configuração. As verificações de concorrência cobrem as intercalações observadas. A compatibilidade com o cabeçalho histórico foi exercitada neste ambiente e não constitui garantia de ABI entre compiladores.

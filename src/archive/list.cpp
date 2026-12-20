@@ -3,12 +3,27 @@
 #include "archive/reader.h"
 #include "archive/selection.h"
 #include "archive/deduplication.h"
-#include "platform/encoding.h"
 #include "platform/time.h"
-#include "platform/filesystem.h"
 #include <charconv>
 
 namespace zpaq {
+
+static string attrToString(int64_t attrib) {
+  string r="     ";
+  if ((attrib&255)=='u') {
+    r[0]="0pc3d5b7 9lBsDEF"[(attrib>>20)&15];
+    for (int i=0; i<4; ++i)
+      r[4-i]=(attrib>>(8+3*i))%8+'0';
+  }
+  else if ((attrib&255)=='w') {
+    // Display legacy flags without applying them to the host filesystem.
+    r.clear();
+    for (int i=0; i<32; ++i)
+      if ((attrib>>(i+8))&1) r+="RHS DAdFTprCoIEivs89012345678901"[i];
+    if (r.size()<5) r.resize(5, ' ');
+  }
+  return r;
+}
 
 // -all sets a minimum width. Only the root itself carries version totals.
 static unsigned versionRoot(const string& name, unsigned width) {
@@ -148,7 +163,7 @@ int list(const Options& options) {
           dateToString(p->second.date).c_str(), p->second.size+0.0);
       if (!options.noattributes)
         printf("%s ", attrToString(p->second.attr).c_str());
-      printUTF8(p->first.c_str());
+      fputs(p->first.c_str(), stdout);
       if (options.summary<0) {  // frag pointers
         const vector<unsigned>& ptr=p->second.ptr;
         bool hyphen=false;

@@ -41,7 +41,7 @@ class Restore(ArchiveCase):
         self.assertTrue((self.root / "a/b/c").is_dir())
         self.call("x", "arc", "empty", "-to", "a/b/c")
 
-    @unittest.skipUnless(os.name == "posix" and os.geteuid() != 0, "requires Unix permissions")
+    @unittest.skipUnless(os.geteuid() != 0, "requires Unix permissions")
     def test_directory_denied(self):
         (self.root / "empty").mkdir()
         self.call("a", "arc", "empty")
