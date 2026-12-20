@@ -6,6 +6,9 @@
 #include "platform/encoding.h"
 #include <bit>
 #include <new>
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_INDEXED)
+#include "libzpaq/aarch64/indexed.hpp"
+#endif
 
 namespace zpaq {
 
@@ -79,8 +82,18 @@ void decompressThread(ExtractJob& job, const InputKey& key) {
       }
       while (d.findFilename()) {
         d.readComment();
-        while (out.size()<output_size) {
-          if (!d.decompress(1<<14)) break;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_INDEXED)
+        if (b.size==b.frags && !job.options.password) {
+          const int64_t used=in.tell()-b.offset-d.buffered();
+          const auto extent=used>=0 && used<b.bsize ? b.bsize-used : 0;
+          libzpaq::IndexedBlock::extract(d, in, extent, b.usize, output_size, out);
+        }
+        else
+#endif
+        {
+          while (out.size()<output_size) {
+            if (!d.decompress(1<<14)) break;
+          }
         }
         {
           std::lock_guard<std::mutex> guard(job.mutex);

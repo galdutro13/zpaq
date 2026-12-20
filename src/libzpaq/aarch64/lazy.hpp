@@ -4,34 +4,15 @@
 #pragma once
 #include "flow.hpp"
 #include "fragments.hpp"
-#include <algorithm>
+#include "lazy_program.hpp"
 #include <cstdint>
 
 namespace libzpaq::a64 {
 class LazyCompiler : private Fragments {
-  // The complete program, including branch displacements and final zero.
-  static constexpr Byte signature[] = {
-      239, 255, 47,  13,  4,   12,  20, 28,  55,  1,   55,  2,   55,  3,   55,  4,   56,  203, 130,
-      80,  71,  8,   131, 88,  7,   1,  223, 0,   47,  51,  71,  1,   55,  2,   66,  175, 3,   239,
-      0,   47,  30,  2,   207, 3,   55, 3,   66,  215, 2,   80,  15,  3,   175, 7,   129, 55,  3,
-      66,  215, 3,   80,  67,  143, 5,  88,  71,  1,   55,  1,   63,  10,  66,  215, 2,   80,  26,
-      26,  71,  3,   55,  1,   7,   1,  223, 1,   47,  61,  67,  239, 2,   47,  56,  66,  175, 1,
-      223, 1,   47,  21,  66,  215, 1,  80,  15,  2,   66,  175, 1,   129, 129, 55,  2,   66,  215,
-      1,   80,  26,  26,  63,  26,  66, 215, 1,   80,  7,   2,   207, 2,   72,  66,  175, 3,   129,
-      55,  2,   66,  215, 2,   80,  26, 26,  26,  71,  2,   55,  1,   63,  189, 7,   1,   223, 2,
-      47,  57,  7,   3,   235, 39,  52, 66,  55,  6,   67,  55,  7,   15,  3,   71,  1,   201, 88,
-      2,   170, 131, 88,  15,  4,   65, 139, 80,  31,  2,   67,  239, 0,   47,  8,   26,  69,  96,
-      17,  9,   57,  63,  243, 65,  55, 4,   7,   6,   15,  3,   209, 80,  7,   7,   137, 88,  4,
-      55,  1,   7,   1,   223, 3,   47, 43,  67,  239, 1,   47,  38,  66,  175, 1,   223, 1,   47,
-      20,  66,  215, 1,   80,  15,  2,  175, 1,   129, 129, 55,  2,   66,  215, 1,   80,  26,  26,
-      63,  9,   66,  215, 1,   80,  26, 71,  4,   55,  1,   63,  207, 7,   1,   223, 4,   47,  34,
-      67,  239, 7,   47,  29,  15,  4,  66,  96,  57,  9,   65,  55,  4,   66,  215, 8,   80,  67,
-      143, 8,   88,  7,   2,   2,   55, 2,   223, 0,   47,  3,   4,   55,  1,   56,  0,
-  };
   static constexpr Word eosPc = 17, matchPc = 193, literalPc = 276, endPc = 301;
-  static_assert(signature[eosPc - 1] == 56 && signature[matchPc - 1] == 57 &&
-                signature[literalPc - 1] == 57 && signature[endPc - 1] == 56 &&
-                sizeof(signature) == endPc + 1);
+  static_assert(lazy2[eosPc - 1] == 56 && lazy2[matchPc - 1] == 57 &&
+                lazy2[literalPc - 1] == 57 && lazy2[endPc - 1] == 56 &&
+                sizeof(lazy2) == endPc + 1);
   static constexpr XReg frame{0}, ring{1}, r{3}, output{13}, cursor{17};
   // x2 (H) is dead throughout this PCOMP. w2 holds the uncommitted R4.
   static constexpr WReg ptr{2}, a{4}, dst{5}, c{6}, d{7}, f{8}, state{9}, length{10}, bits{11},
@@ -125,7 +106,7 @@ class LazyCompiler : private Fragments {
  public:
   explicit LazyCompiler(unsigned memoryBits) : mb(memoryBits) {}
   static bool matches(Program code) {
-    return code.size() == sizeof(signature) && std::equal(code.begin(), code.end(), signature);
+    return isLazy2(code);
   }
   Words compile() {
     check(mb <= 32, Rejection::program);

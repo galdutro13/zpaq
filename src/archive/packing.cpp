@@ -10,7 +10,7 @@
 #include <algorithm>
 #include <array>
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
-#include "archive/fragment_scan.h"
+#include "archive/fragment_input.h"
 #endif
 #include <span>
 
@@ -77,15 +77,23 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
   unsigned exe=0;      // number of fragments containing x86 (exe, dll)
   const int ON=4;      // number of order-1 tables to save
   unsigned char o1prev[ON*256]={0};  // last ON order 1 predictions
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+  fragment_scan::Input input(update.maxFragment);
+#else
   libzpaq::Array<char> fragbuf(update.maxFragment);
+#endif
   // A zero threshold disables hash-based splits, leaving the size limit.
   const unsigned threshold=options.fragment<=22 ? 1u<<(22-options.fragment) : 0;
 
   // For each file to be added
   for (unsigned fi=0; fi<=update.candidates.size(); ++fi) {
     FileHandle in;
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+    input.reset();
+#else
     unsigned char buf[4096];
     std::span<const unsigned char> unread;
+#endif
     if (fi<update.candidates.size()) {
       assert(update.candidates[fi]->second.ptr.size()==0);
       FileMap::iterator p=update.candidates[fi];
@@ -110,12 +118,19 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
       bool eof=fi==update.candidates.size();
       unsigned htptr=0;  // fragment index
       char sha1result[20]={0};  // fragment hash
+      const char* fragment=nullptr;
       unsigned char o1[256]={0};  // order 1 context -> predicted byte
       if (fi<update.candidates.size()) {
-        int c1=0;  // previous byte
-        unsigned h=0;  // rolling hash for finding fragment boundaries
         libzpaq::SHA1 sha1;
         assert(in);
+#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
+        const auto bytes=input.next(in.get(), update.minFragment, threshold, hits, o1, eof);
+        fragment=bytes.data();
+        sz=bytes.size();
+        sha1.write(fragment, sz);
+#else
+        int c1=0;  // previous byte
+        unsigned h=0;  // rolling hash for finding fragment boundaries
         while (true) {
           if (unread.empty()) {
             unread={buf, fread(buf, 1, sizeof(buf), in.get())};
@@ -124,14 +139,6 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
               break;
             }
           }
-#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
-          const size_t count=std::min<size_t>(unread.size(),update.maxFragment-sz);
-          const size_t take=fragment_scan::scan(unread.first(count),sz,
-              update.minFragment,threshold,h,c1,hits,o1);
-          memcpy(&fragbuf[sz],unread.data(),take);
-          sz+=take;
-          unread=unread.subspan(take);
-#else
           const unsigned c=unread.front();
           unread=unread.subspan(1);
           const bool predicted=c==o1[c1];
@@ -141,17 +148,15 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
           c1=c;
           sha1.put(c);
           fragbuf[sz++]=c;
-#endif
           if (sz>=update.maxFragment || (h<threshold && sz>=update.minFragment))
             break;
         }
+        fragment=&fragbuf[0];
+#endif
         assert(sz<=update.maxFragment);
         total_done+=sz;
 
         // Look for matching fragment
-#if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_SCAN)
-        sha1.write(&fragbuf[0],sz);
-#endif
         assert(uint64_t(sz)==sha1.usize());
         memcpy(sha1result, sha1.result(), 20);
         htptr=htinv.find(sha1result);
@@ -229,9 +234,21 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
           puti<4>(sb, 0); // omit first frag ID to make block movable
           puti<4>(sb, frags);  // number of frags
           string m=options.method;
-          if (isdigit(options.method[0]))
-            m+=","+itos(redundancy/(sb.size()/256+1))
-                 +","+itos((exe>frags)*2+(text>frags));
+          bool prepare=false;
+          if (isdigit(options.method[0])) {
+            const unsigned estimate=redundancy/(sb.size()/256+1);
+            const unsigned kind=(exe>frags)*2+(text>frags);
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64)
+            // Only large, ordinary numeric methods that necessarily
+            // model the full input (BWT or context mixing). Hints never
+            // select a model or authorize an executable mapping.
+            const unsigned type=estimate*4+kind;
+            if (sb.size()>=(1u<<18) && m.find_first_not_of("0123456789")==string::npos)
+              prepare=(m[0]=='3' && type>=48 && (type>=640 || (type&1))) ||
+                      (m[0]=='4' && type>=48) || m[0]>='5';
+#endif
+            m+=","+itos(estimate)+","+itos(kind);
+          }
           string fn="jDC"+itos(options.date, 14)+"d"+itos(state.fragments.size()-frags, 10);
           print_progress(update.total_size, total_done, options.summary);
           if (options.summary<=0)
@@ -239,7 +256,7 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
                 unsigned(state.fragments.size())-frags, unsigned(state.fragments.size())-1,
                 unsigned(sb.size()), m.c_str());
           if (options.method[0]!='i')
-            job.write(sb, fn.c_str(), m);
+            job.write(sb, fn.c_str(), m, nullptr, prepare);
           else {  // index: don't compress data
             job.csize.push_back(sb.size());
             sb.resize(0);
@@ -250,9 +267,9 @@ void packFragments(const Options& options, ArchiveState& state, Update& update,
           memset(o1prev, 0, sizeof(o1prev));
         }
 
-        // Append fragbuf to sb and update block statistics
+        // Append the new fragment to sb and update block statistics
         assert(sz==0 || fi<update.candidates.size());
-        sb.write(&fragbuf[0], sz);
+        sb.write(fragment, sz);
         ++frags;
         redundancy+=hits;
         exe+=exe1*4;

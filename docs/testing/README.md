@@ -1,5 +1,7 @@
 # Testes e validação do ZPAQ
 
+O [relatório da CLI AArch64](performance/cli-arm15/README.md) compara a versão otimizada com a [ARM-15](performance/arm15/README.md) e o interpretador original. O [painel por nível e operação](performance/cli-arm15/painel.html) separa os ganhos incrementais, os fatores acumulados e as seis situações em que a CLI já superava o fator da biblioteca. Para compilar e testar no macOS com Apple Silicon, use `make jit-a64` e `make check-jit-a64`.
+
 O [relatório de desempenho e consumo de recursos](performance/README.md) usa `53a9dab` como referência. O [protocolo](performance/method.md) descreve os casos dirigidos, os controles de variação, os testes de compatibilidade e a reprodução dos relatórios a partir dos pares medidos.
 
 O [relatório de metaprogramação](metaprogramming/README.md) compara a implementação com `53b7731`, em C++23 nas duas variantes. Inclui o custo de compilação, o tamanho dos binários, a equivalência das tabelas e os ensaios descartados.

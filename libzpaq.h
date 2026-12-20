@@ -1081,6 +1081,7 @@ public:
 private:
   friend class Decoder;
   friend class PostProcessor;
+  friend struct IndexedBlock;
   friend struct ModeledSink;
   friend struct DeferredLiterals;
   friend class Encoder;
@@ -1267,6 +1268,7 @@ public:
   }
   int buffered() {return wpos-rpos;}  // how far read ahead?
 private:
+  friend struct IndexedBlock;
   friend class Decompresser;
   bool copyUnmodeled(ZPAQL& output, int n, bool program, bool discountLiterals=false);
   bool forwardStored(ZPAQL& output);
@@ -1321,6 +1323,7 @@ public:
   int stat(int x) {return dec.stat(x);}
   int buffered() {return dec.buffered();}
 private:
+  friend struct IndexedBlock;
   ZPAQL z;
   Decoder dec;
   PostProcessor pp;

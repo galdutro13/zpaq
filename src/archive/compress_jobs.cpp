@@ -1,5 +1,9 @@
 // ZPAQ 7.15, Matt Mahoney. Public domain. See COPYING.
 #include "archive/compress_jobs.h"
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64)
+#include "libzpaq/aarch64/options.hpp"
+#include "libzpaq/aarch64/runtime.hpp"
+#endif
 
 namespace zpaq {
 
@@ -19,10 +23,20 @@ CompressJob::~CompressJob() {
 
 // An empty method is an end marker. Each slot must receive its own marker.
 void CompressJob::write(StringBuffer& s, const char* fn, const string& method,
-                        const char* comment) {
+                        const char* comment, [[maybe_unused]] bool prepare) {
   if (workers.empty()) {
     if (method.empty()) return;
+#if defined(ZPAQ_JIT_A64) && defined(ZPAQ_NATIVE_A64) && ZPAQ_A64_POLICY == 3 && !defined(ZPAQ_A64_NO_PREPARE)
+    // The writer otherwise waits for the first compressor. Overlap
+    // normal host-policy checks and the first reservation with input
+    // hashing, model setup or sorting. No code is emitted or published.
+    workers.start([this, prepare] {
+      if (prepare) libzpaq::a64::arena();
+      writeBlocks();
+    });
+#else
     workers.start([this] { writeBlocks(); });
+#endif
   }
   for (size_t k=method.empty()?slots.size():1; k>0; --k) {
     empty.wait();

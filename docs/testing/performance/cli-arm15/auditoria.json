@@ -1,0 +1,61 @@
+{
+  "AE": {
+    "config": "23cf3236ab82918cf26ce80904135887a29493b0adfa61a48a4ac810ebeac4c6",
+    "control": 1044,
+    "counts": {
+      "5x": 12,
+      "faster": 53,
+      "open": 7
+    },
+    "interval": [
+      "2026-12-19T17:04:03.621+00:00",
+      "2026-12-19T17:24:15.756+00:00"
+    ],
+    "measured": 2088,
+    "retries": 0,
+    "sha256": {
+      "control.csv": "03c446077c98b9b914089980db335c69d0f13d4312412177830de6bdce839636",
+      "s1.csv": "07efc2ce8dce38b8bb4847871db4776167ad44475e47060f03364b0540f30f67",
+      "s2.csv": "5df3cd75b796637121f265b697c0940b62f3939f42f0065cce4cee95d203964e"
+    },
+    "warmups": 216
+  },
+  "DE": {
+    "config": "c05271a8b2996dcb6d49fe583bde6b8443b39e2cfd00ab36c536c3d97533141c",
+    "control": 1044,
+    "counts": {
+      "faster": 22,
+      "open": 50
+    },
+    "interval": [
+      "2026-12-19T16:53:58.478+00:00",
+      "2026-12-19T17:04:00.567+00:00"
+    ],
+    "measured": 2088,
+    "retries": 0,
+    "sha256": {
+      "control.csv": "a7c12dc525da4eb87d281528ecc494fcc54a9c85f928deee6398723b9c23e340",
+      "s1.csv": "a7fe021133921b1a07909c04b457a76c0b16eaa87bbc83170138baa7eacdbdf1",
+      "s2.csv": "cec2786eae33a504ed43564a2a5273d4c6bc1f203aebd6c6ee93f2f2c4e0c6f7"
+    },
+    "warmups": 216
+  },
+  "anteriores": 6,
+  "anteriores_DE": {
+    "faster": 2,
+    "open": 4
+  },
+  "atingiram_atual": 14,
+  "atingiram_historico": 14,
+  "contagens": {
+    "cli": {
+      "faster": 20,
+      "open": 16
+    },
+    "lib": {
+      "faster": 2,
+      "open": 34
+    }
+  },
+  "historico_sha256": "503b6a0f41aaf54aa7efb867c78315261be3d9f68c7227d18bcfb5ca50c39a26"
+}

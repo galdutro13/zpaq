@@ -9,7 +9,7 @@ A64_MAKE = $(MAKE) BUILD=$(A64_BUILD) BIN=$(A64_BUILD)/zpaq LIB=$(A64_BUILD)/lib
            CPPFLAGS="$(CPPFLAGS) $(A64_FLAGS)"
 A64_TESTS = reference lattice reads interpreter bytes batch digest stored plain scan lz_kernel lz_bits suffix prefix transform
 ifneq (,$(filter -DZPAQ_NATIVE_A64,$(CPPFLAGS)))
-A64_TESTS += streaming repeat
+A64_TESTS += streaming repeat indexed fragment_input
 endif
 ifneq (,$(filter -DZPAQ_JIT_A64,$(CPPFLAGS)))
 ifeq (,$(filter -DZPAQ_A64_NO_ADVANCE -DZPAQ_A64_FUSION=0 -DZPAQ_A64_FUSION=2 -DZPAQ_A64_POLICY=0 -DZPAQ_A64_POLICY=1 -DZPAQ_A64_DENY,$(CPPFLAGS)))

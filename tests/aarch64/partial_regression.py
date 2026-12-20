@@ -64,7 +64,7 @@ def image(work, name, parent=None):
     return info["hashes"]["zpaq"]
 
 
-def integrity(work, dest, names, trace):
+def integrity(work, dest, names, trace, indexed=False):
     real = Path.cwd()
     for kind, (size, digest_in, digest_z) in CASES.items():
         payload, _ = make_data(kind, size, work / "A", 715)
@@ -98,7 +98,15 @@ def integrity(work, dest, names, trace):
                         ]
                         (dest / f"{kind}-{level}.txt").write_text("\n".join(lines) + "\n")
                         cold = any(v.startswith("@@bind P ") for v in lines)
-                        if kind == "records":
+                        direct = [v.split() for v in lines if v.startswith("@@indexed ")]
+                        if indexed or direct:
+                            require(len(direct) == 1 and not cold, (kind, level, "indexed", lines))
+                            encoded, total, visible = map(int, direct[0][1:])
+                            require(
+                                0 < encoded < len(gold) and size <= visible <= total <= size + 4096,
+                                (kind, level, "indexed bounds", direct),
+                            )
+                        elif kind == "records":
                             remaining = 15521 if level == 1 else 15883
                             require(
                                 not cold and f"@@partial 0 {remaining} 16384" in lines,
@@ -121,7 +129,7 @@ def integrity(work, dest, names, trace):
                     os.chdir(real)
 
 
-def run(work, dest, candidate, trace):
+def run(work, dest, candidate, trace, indexed=False):
     os.environ.update(ENV)
     dest.mkdir(parents=True)
     require(candidate not in ("A", "V13", "V14Stream", trace), "distinct builds required")
@@ -152,7 +160,7 @@ def run(work, dest, candidate, trace):
         ):
             require(match[field] == log[field], ("wrong diagnostic build", trace, field))
         (dest / "diagnostic.json").write_text(json.dumps(log, indent=2) + "\n")
-    integrity(work, dest, paths, trace)
+    integrity(work, dest, paths, trace, indexed)
     rows = []
     errors = []
     for key, ref, kind in (
@@ -236,5 +244,8 @@ if __name__ == "__main__":
     p.add_argument("dest", type=Path)
     p.add_argument("--candidate", default="D")
     p.add_argument("--trace")
+    p.add_argument("--indexed", action="store_true", help="require the direct indexed decoder")
     a = p.parse_args()
-    run(a.build.resolve(), a.dest.resolve(), a.candidate, a.trace)
+    if a.indexed and not a.trace:
+        p.error("--indexed needs a separate --trace build")
+    run(a.build.resolve(), a.dest.resolve(), a.candidate, a.trace, a.indexed)

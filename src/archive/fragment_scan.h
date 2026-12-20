@@ -35,6 +35,9 @@ alignas(16) inline constexpr auto coefficients = [] {
 // allowed cut and return the exact number of bytes consumed.
 inline size_t scan(std::span<const Byte> data, size_t size, unsigned minimum, unsigned threshold,
                    unsigned& h, int& last, unsigned& hits, Table& o1) {
+  // Keep the running hash in the last lane. Compute the byte terms
+  // independently before consuming the previous four-byte prefix.
+  auto state = vdupq_n_u32(h);
   size_t i = 0;
   while (data.size() - i >= 4) {
     const unsigned a = data[i], b = data[i + 1], c = data[i + 2], d = data[i + 3];
@@ -52,7 +55,8 @@ inline size_t scan(std::span<const Byte> data, size_t size, unsigned minimum, un
     auto lanes = vmulq_n_u32(vld1q_u32(k + 4), b + 1);
     lanes = vmlaq_n_u32(lanes, vld1q_u32(k + 8), c + 1);
     lanes = vmlaq_n_u32(lanes, vld1q_u32(k + 12), d + 1);
-    lanes = vmlaq_n_u32(lanes, vld1q_u32(k), h + a + 1);
+    lanes = vmlaq_n_u32(lanes, vld1q_u32(k), a + 1);
+    lanes = vmlaq_laneq_u32(lanes, vld1q_u32(k), state, 3);
     if (vminvq_u32(lanes) < threshold && size + i + 4 >= minimum) {
       // A possible cut can precede the minimum, and contexts can alias.
       // Undo the speculative stores in reverse before scalar replay.
@@ -62,11 +66,12 @@ inline size_t scan(std::span<const Byte> data, size_t size, unsigned minimum, un
       o1[last] = p;
       break;
     }
-    h = vgetq_lane_u32(lanes, 3);
+    state = lanes;
     last = d;
     hits += std::popcount(bits);
     i += 4;
   }
+  h = vgetq_lane_u32(state, 3);
   while (i < data.size()) {
     const unsigned byte = data[i++];
     const bool predicted = o1[last] == byte;

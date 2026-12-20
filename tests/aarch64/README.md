@@ -159,8 +159,20 @@ from the repository root. The script builds no executables during timing.
 ```sh
 python3 "$t/build.py" "$w/bin" D --revision cb36d6ba7295213abfba178634d6e833f3b71d59 --name V13
 python3 "$t/build.py" "$w/bin" D --revision d5c3d23c48b0e97000cd8727028d43c60eb2668f --name V14Stream
-python3 "$t/partial_regression.py" "$w/bin" "$w/partial" --trace TraceD
+python3 "$t/partial_regression.py" "$w/bin" "$w/partial" --trace TraceD --indexed
 ```
+
+With the current native CLI, `--indexed` requires the exact lazy2 path
+and checks the encoded, expected and visible byte counts. Omit the
+option to test earlier releases or the ordinary sliced decoder. The
+launch, archive and timing checks apply in either case.
+
+The native observer `a64-indexed` compares complete indexed blocks with
+the ordinary 16 KiB requests. It checks short refills, seeking after
+a failed speculative read, noncanonical inputs, literal and overlap
+cases, progress at request boundaries and inverse BWT columns.
+`a64-fragment_input` compares each fragment, split and prediction count
+against a scalar scan across short and long files and window boundaries.
 
 For levels 1 and 2, the script verifies each deterministic archive, the
 restored bytes, timestamp and mode on 128 KiB of records and 4 MiB of

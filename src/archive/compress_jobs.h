@@ -35,7 +35,7 @@ public:
   ~CompressJob();
   void join() { workers.join(); }
   void write(StringBuffer& s, const char* filename, const string& method,
-             const char* comment=nullptr);
+             const char* comment=nullptr, bool prepare=false);
 };
 
 }  // namespace zpaq

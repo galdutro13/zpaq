@@ -9,6 +9,9 @@
 
 #ifdef ZPAQ_NATIVE_A64
 #include "aarch64/lz.hpp"
+#if !defined(ZPAQ_A64_NO_SHORT_INDEX) && !defined(ZPAQ_A64_NO_LZ_SPEC) && !defined(ZPAQ_A64_NO_FIXED_HASH)
+#define ZPAQ_A64_SHORT_INDEX
+#endif
 #ifndef ZPAQ_A64_NO_SUFFIX
 #include "aarch64/ranks.hpp"
 #include "aarch64/prefix.hpp"
@@ -84,6 +87,9 @@ class LZBuffer final: public libzpaq::Reader {
   unsigned bits;              // pending output bits (level 1)
   unsigned nbits;             // number of bits in bits
   unsigned rpos, wpos;        // read, write pointers
+#ifdef ZPAQ_A64_SHORT_INDEX
+  bool shortIndex=false;
+#endif
   unsigned idx;               // BWT index
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_DIVBWT)
   const unsigned char* bwt=nullptr;
@@ -104,7 +110,7 @@ class LZBuffer final: public libzpaq::Reader {
   void write_match(unsigned len, unsigned off);
   void fill();  // encode to buf
   template<bool UseSuffixArray, unsigned Mode=0, unsigned Match=0,
-           unsigned Bucket=0, unsigned Ahead=0, bool Fixed=false> void fillLz();
+           unsigned Bucket=0, unsigned Ahead=0, bool Fixed=false, bool Short=false> void fillLz();
 
   // write k bits of x
   void putb(unsigned x, int k) {
@@ -198,6 +204,9 @@ int LZBuffer::read(char* p, int n) {
 
 LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
     ht((args[1]&3)==3 ? (inbuf.size()+bwtExtra)*!sap // BWT scratch
+#ifdef ZPAQ_A64_SHORT_INDEX
+        : a64::lz::ShortIndex::eligible(inbuf.size(),args) ? 9*inbuf.size()
+#endif
         : args[5]-args[0]<21 ? 1u<<args[5]         // for LZ77 hash table
         : (inbuf.size()*!sap)+(1u<<17<<args[0])),  // for LZ77 SA and ISA
     in(inbuf.data()),
@@ -225,6 +234,12 @@ LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
   assert(level>=1 && level<=3);
   if ((minMatch<4 && level==1) || (minMatch<1 && level==2))
     error("match length $3 too small");
+
+#ifdef ZPAQ_A64_SHORT_INDEX
+  shortIndex=a64::lz::ShortIndex::eligible(n,args);
+  if (shortIndex)
+    a64::lz::ShortIndex::prepare(in,n,&ht[8*n]);
+#endif
 
   // e8e9 transform
   if (args[1]>4 && !sap) e8e9(inbuf.data(), n);
@@ -301,6 +316,9 @@ void LZBuffer::fill() {
   }
 
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_SPEC)
+#ifdef ZPAQ_A64_SHORT_INDEX
+  if (shortIndex) return fillLz<false,1,5,7,0,true,true>();
+#endif
   if (!minMatch2) {
     if (!isa && level==1 && !lookahead) {
 #ifndef ZPAQ_A64_NO_FIXED_HASH
@@ -331,7 +349,7 @@ void LZBuffer::fill() {
 // Only the search and index updates depend on the strategy. Both paths
 // use the same decision to emit a match or keep accumulating literals.
 template<bool UseSuffixArray, unsigned Mode, unsigned Match, unsigned Bucket, unsigned Ahead,
-         bool Fixed>
+         bool Fixed, bool Short>
 void LZBuffer::fillLz() {
   // The generic instantiations always read their parameters from the header.
   const int level=Mode ? int(Mode) : this->level;
@@ -355,14 +373,16 @@ void LZBuffer::fillLz() {
     return length;
 #endif
   };
+  static_assert(!Short || (Fixed && Match==5));
   const auto nextKey=[&](unsigned key, unsigned pos) {
+    if constexpr (Short) return ht[8*n+pos];
     return (((key*5)<<shift1)+(in[pos+minMatch]+1)*123456791u)&(htsize-1);
   };
 
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH)
   // All bytes enter the index regardless of the final match. Compute
   // future addresses only. Each entry is still read and updated in order.
-  constexpr bool prefetch=Mode==1 && Bucket==7 && !UseSuffixArray;
+  constexpr bool prefetch=Mode==1 && Bucket==7 && !UseSuffixArray && !Short;
   constexpr unsigned span=16;
   unsigned future[span], look=0, step=0;
   const auto restart=[&] {
@@ -489,6 +509,22 @@ void LZBuffer::fillLz() {
         if constexpr (Mode==1 && Bucket==7 && !UseSuffixArray) {
           if (htsize>=8) {
             unsigned candidates=a64::lz::candidates(&ht[h1&~7u],h1,tag,mask);
+#ifndef ZPAQ_A64_NO_FULL_ROW
+            // The six-byte preset often reuses a full row. If all
+            // eight tags match, visit it directly in the same XOR order.
+            if constexpr (Fixed && Match==6) {
+              if (candidates==255 && n-i>=8) {
+#ifdef __clang__
+#pragma clang loop unroll(full)
+#endif
+                for (unsigned k=0; k<8; ++k) {
+                  if (const auto p=ht[h1^k]) consider(p);
+                  if (blen>=128) break;
+                }
+                candidates=0;
+              }
+            }
+#endif
             while (candidates) {
               const unsigned k=std::countr_zero(candidates);
               candidates&=candidates-1;
@@ -529,8 +565,29 @@ void LZBuffer::fillLz() {
       i+=blen;
     else {
 #if defined(ZPAQ_NATIVE_A64) && !defined(ZPAQ_A64_NO_LZ_PREFETCH)
-      // During a long match there is no search. Insert every byte
-      // normally, then refill the lookahead window at the new cursor.
+#ifndef ZPAQ_A64_NO_MATCH_INSERT
+      if constexpr (prefetch && Fixed) {
+        if (blen>=4 && n-i>blen+span+minMatchBoth) {
+          // A match resets the pending literal count. All intervening
+          // positions have both an insertion and a valid lookahead.
+          const unsigned end=i+blen;
+#ifdef __clang__
+#pragma clang loop unroll_count(4)
+#endif
+          for (; i<end; ++i) {
+            const unsigned ih=((i*1234547)>>19)&bucket;
+            ht[h1^ih]=(i<<checkbits)|in[i+3];
+            h1=future[step];
+            future[step]=look=nextKey(look,i+span);
+            __builtin_prefetch(&ht[look],1,3);
+            step=(step+1)&(span-1);
+          }
+          continue;
+        }
+      }
+#endif
+      // For a long match without a full lookahead, insert every byte
+      // normally and refill the lookahead window at the new cursor.
       if constexpr (prefetch) {
         if (blen>=64) {
           const unsigned end=i+blen;

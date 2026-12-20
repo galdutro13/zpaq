@@ -5,6 +5,8 @@
 #include <unistd.h>
 #include <cstdio>
 #include <stdexcept>
+#include <random>
+#include <vector>
 
 namespace lz = libzpaq::a64::lz;
 static void require(bool ok, const char* message) {
@@ -82,7 +84,44 @@ static unsigned decodeLengths() {
   return count;
 }
 
+static unsigned smallRows() {
+  using Index = lz::ShortIndex;
+  int args[] = {0, 1, 5, 0, 3, 20, 0};
+  require(!Index::eligible(0, args) && !Index::eligible(Index::limit + 1, args), "index limits");
+  for (auto& a : args) {
+    ++a;
+    require(!Index::eligible(45, args), "nonstandard table");
+    --a;
+  }
+  std::mt19937 rng(715);
+  unsigned checks = 0;
+  for (unsigned n = 1; n <= Index::limit; ++n) {
+    require(Index::eligible(n, args), "missing compact table");
+    std::vector<unsigned char> data(n);
+    std::vector<unsigned> next(n, ~0u), groups(n, ~0u);
+    for (auto& c : data) c = rng() & (255 >> (n % 9));
+    Index::prepare(data.data(), n, next.data());
+    unsigned key = 0, physical = 0;
+    for (unsigned i = 0; i < n; ++i) {
+      require(physical < n * 8 && (key & 7) == (physical & 7), "changed XOR order");
+      auto& owner = groups[physical >> 3];
+      if (owner == ~0u) owner = key >> 3;
+      require(owner == (key >> 3), "unrelated rows alias");
+      ++checks;
+      if (i + 9 < n) {
+        key = (((key * 5) << 4) + (data[i + 5] + 1) * 123456791u) & ((1u << 20) - 1);
+        physical = next[i];
+      } else require(next[i] == ~0u, "update beyond the last insertion");
+    }
+    std::sort(groups.begin(), groups.end());
+    for (unsigned j = 1; j < n && groups[j] != ~0u; ++j)
+      require(groups[j] != groups[j - 1], "one logical row was split");
+  }
+  return checks;
+}
+
 int main() try {
+  std::printf("short index addresses=%u OK\n", smallRows());
   const auto p = permutations(), b = boundaries(), d = decodeLengths();
   std::printf("LZ77 masks=%u protected boundaries=%u decoded lengths=%u OK\n", p, b, d);
   return 0;

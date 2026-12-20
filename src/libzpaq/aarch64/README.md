@@ -393,6 +393,59 @@ multi-part probe and the length observed at open are preserved. Set
 `reads` test checks EOF, independent readers and a length change
 between opens.
 
+### Packing CLI fragments
+
+The native reader keeps one window per producer. The fragment stays
+valid through deduplication, hashing and append. A refill moves only
+an unfinished fragment, and a file boundary resets both cursors. The
+last NEON lane carries the rolling hash into the next four bytes. At
+a possible cut the scalar replay starts with the previous hash and
+prediction table. `ZPAQ_A64_NO_SCAN` restores the scalar reader.
+
+For the fixed level-1 presets, matches with enough remaining lookahead
+can update all intervening hash entries without another bounds test per
+byte. A six-byte preset with eight matching tags can visit the entire
+row in XOR order. `ZPAQ_A64_NO_MATCH_INSERT` and `ZPAQ_A64_NO_FULL_ROW`
+isolate these loops. For the small index segments emitted by the CLI,
+the five-byte preset can map its 20-bit keys onto at most one row per
+input byte, with the original collision and tie rules. This last
+specialization is limited to 1,024 input bytes and can be disabled with
+`ZPAQ_A64_NO_SHORT_INDEX`. The LZ optimizations also apply to identical
+library calls.
+
+With both engines and the adaptive policy, the existing writer can
+perform the normal host checks and reserve the shared JIT arena while
+the first large modeled block is being prepared. This changes neither
+the number of workers nor code publication. The model selection still
+belongs to `compressBlock`. Use `ZPAQ_A64_NO_PREPARE` to disable the hint.
+
+### Reading complete indexed CLI blocks
+
+With `ZPAQ_NATIVE_A64`, the CLI can consume the last required fragment
+of a complete, unencrypted indexed block using private knowledge of its
+output buffer and byte limit. Neither the public incremental API nor
+streaming extraction takes this route. All fragment checks remain in
+the ordinary CLI code, before any extracted file is written.
+
+* For the exact lazy2 program with no extra offset bits, check the model,
+  window, full program, frame sizes and trailer. Compact the compressed
+  bytes into one temporary buffer of at most 16 MiB plus eight bytes.
+  A reference must point into already produced data. Commit only after
+  checking all lengths, residual bits and expected output size. If the
+  ordinary decoder would have finished at a full 16 KiB request, report
+  the same visible prefix. A rejected attempt restores the underlying
+  file position and leaves the decoder refill intact.
+* For the matching BWT program, the ordinary arithmetic decoder still
+  reads every symbol. After a complete first request and an exact EOS,
+  the CLI can invert the column using the VM's scratch words. For at
+  least 512 KiB, an optional pair histogram lets each dependent lookup
+  recover two bytes. Check the sentinel, primary row, window bounds
+  and cycle length. If inversion fails, restore the scratch words before running the normal EOS.
+* `ZPAQ_A64_NO_INDEXED` disables the entire CLI route.
+  `ZPAQ_A64_NO_INDEXED_LZ` and `ZPAQ_A64_NO_INDEXED_BWT` isolate each
+  transform. A trace build reports `@@indexed` and `@@indexed-bwt`
+  separately from calls to generated code.
+
 ## Which engine handles each symbol
 
 `ZPAQ_JIT_A64` and `ZPAQ_NATIVE_A64` are independent options. A
